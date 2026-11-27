@@ -551,6 +551,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 // Cabecera estrecha (9:16): solo el nombre del visor (la resolución va al otro
                 // extremo) para que quepa en una línea.
                 if (redFloja) "⚠ PROGRAMA" else "PROGRAMA"
+            } else if (modoTcg && esPantallaCelular()) {
+                // Celular: la barra del programa muestra **solo los indicadores** para que el
+                // CPU, la RAM y la temperatura entren completos en un teléfono (Jorge, 27/11/2026).
+                val aviso = if (redFloja) "⚠ " else ""
+                "$aviso$detalle"
             } else {
                 val aviso = if (redFloja) "⚠ " else ""
                 "${aviso}PROGRAMA · $detalle"
@@ -8906,6 +8911,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // El formato ya se ve en el chip de la barra de arriba: aquí se quita para que la info
         // del sistema (CPU, RAM, Mbps y temperatura) quepa completa.
         b.txtCanvasInfo.visibility = View.GONE
+        // La barra del programa con CPU/RAM/temperatura va en **una sola línea**: en un teléfono
+        // angosto (el POCO mide 375 dp de ancho) el texto se partía en dos renglones.
+        b.txtEtiquetaPrograma.textSize = 9.5f
+        b.txtEtiquetaPrograma.maxLines = 1
+        b.txtEtiquetaPrograma.ellipsize = android.text.TextUtils.TruncateAt.END
         filaSesion.addView(b.liveDot)
         filaSesion.addView(b.txtLive)
         filaSesion.addView(b.txtTimer)
@@ -11090,13 +11100,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         b.contenido.addView(
             fila,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.56f else 0.60f
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.53f else 0.60f
             )
         )
         b.contenido.addView(
             columna,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.44f else 0.40f
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.47f else 0.40f
             )
         )
     }
@@ -11229,6 +11239,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // La resolución del lienzo no cabe junto a los indicadores del sistema: el chip de arriba ya
         // dice el formato y la resolución está en Ajustes (Jorge, 27/11/2026).
         b.txtCanvasInfo.visibility = View.GONE
+        // La barra del programa con CPU/RAM/temperatura va en **una sola línea**: en un teléfono
+        // angosto (el POCO mide 375 dp de ancho) el texto se partía en dos renglones.
+        b.txtEtiquetaPrograma.textSize = 9.5f
+        b.txtEtiquetaPrograma.maxLines = 1
+        b.txtEtiquetaPrograma.ellipsize = android.text.TextUtils.TruncateAt.END
         (b.btnRecord.layoutParams as? LinearLayout.LayoutParams)?.let {
             it.width = 84.dp
             it.height = 38.dp
