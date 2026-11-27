@@ -3416,6 +3416,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     private fun buildSourcesGrid() {
         val grid = b.llGrid
+        filasCamarasTcg.clear()
         grid.removeAllViews()
         // Las tarjetas viejas hay que soltarlas: si no, sus visores siguen enganchados a la pista
         // y se quedan recibiendo cuadros en una superficie ya muerta.
@@ -3432,8 +3433,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // ancho** y **el ambiente debajo**. En **celular** van las cuatro en una parrilla de 2×2 para
         // que se vean completas sin bajar (Jorge, 27/11/2026).
         val plan: List<List<Int>> = if (modoTcg) {
-            if (esPantallaCelular()) listOf(listOf(0, 1), listOf(2, 3))
-            else listOf(listOf(0, 1), listOf(2), listOf(3))
+            // Acostado hay ancho de sobra: las cuatro en una sola fila. De pie, 2×2 con los jugadores
+            // verticales arriba (Jorge, 27/11/2026).
+            if (esPantallaCelular()) {
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    listOf(listOf(0, 1, 2, 3))
+                } else {
+                    listOf(listOf(0, 1), listOf(2, 3))
+                }
+            } else listOf(listOf(0, 1), listOf(2), listOf(3))
         } else {
             (0 until (total + cols - 1) / cols).map { fila ->
                 (0 until cols).map { col -> fila * cols + col }
@@ -3482,6 +3490,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
+            // Las filas de cámaras del celular se guardan para ajustarles el ancho con el alto real.
+            if (modoTcg && esPantallaCelular() && celdas.isNotEmpty() && celdas.all { it < total }) {
+                filasCamarasTcg.add(filaView)
+            }
             for (index in celdas) {
                 if (index >= total) {
                     filaView.addView(Space(this), celdaParams())
@@ -10969,6 +10981,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Comentarios y espectadores: **fijo a la derecha del programa**, no en una pestaña. */
     private var cajaStreamTcg: LinearLayout? = null
 
+    /** Filas de la parrilla de cámaras del celular (para ajustarles el ancho). */
+    private val filasCamarasTcg = ArrayList<LinearLayout>()
+
     /** Envoltorios con su scroll, uno por pestaña: se muestra el activo y se esconden los demás. */
     private val envoltoriosPestanaTcg = ArrayList<View>()
 
@@ -11119,13 +11134,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             (stream.layoutParams as? LinearLayout.LayoutParams)?.let {
                 it.width = 0
                 it.height = ViewGroup.LayoutParams.MATCH_PARENT
-                it.weight = 0.15f
+                it.weight = 0.23f
                 it.marginStart = 6.dp
                 stream.layoutParams = it
             }
             fila.addView(
                 columna,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.41f).apply {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.37f).apply {
                     marginStart = 6.dp
                 }
             )
@@ -11201,27 +11216,24 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         val caja = cajasPestanaTcg.getOrNull(2) ?: return
         val alto = caja.height
         val anchoTotal = caja.width - caja.paddingStart - caja.paddingEnd
-        if (alto <= 0 || anchoTotal <= 0 || grid.childCount < 2) return
-        // El alto de cada tarjeta es el de su forma (3:4 los jugadores, 16:9 la mesa y el ambiente)
-        // más el rótulo. Con eso sale el ancho de las dos columnas para que las cuatro entren sin
-        // bajar y los jugadores queden lo más grandes posible (Jorge, 27/11/2026).
-        // El rótulo de cada tarjeta (nombre, estado y punto) mide ~46 dp de alto: se descuenta del
-        // alto disponible antes de repartir el resto entre las dos filas.
+        if (alto <= 0 || anchoTotal <= 0 || filasCamarasTcg.isEmpty()) return
+        // Cada fila se dimensiona con su propio alto y con el ancho de la pantalla; el que mande.
+        // De pie son dos filas (jugadores arriba, mesa y ambiente abajo); acostado, una sola con las
+        // cuatro. Así entran completas sin bajar (Jorge, 27/11/2026).
         val etiqueta = 48.dp
         val aire = 6.dp
-        // Alto por unidad de ancho de las dos filas: los jugadores son 3:4 (alto = ancho·4/3) y la
-        // mesa y el ambiente 16:9 (alto = ancho·9/16).
-        val denominador = (4f / 3f) + (9f / 16f)
-        // Dos límites: el alto que hay y el ancho de la pantalla (el que mande).
-        val porAlto = ((alto - 2 * etiqueta - aire) / denominador).toInt()
-        val porAncho = ((anchoTotal - aire) / 2)
-        val ancho = minOf(porAlto, porAncho).coerceAtLeast(80)
-        val anchoFila = 2 * ancho + aire
-        L.i("tcg", "celular cámaras: tarjetas de ${ancho}px (alto $alto, fila $anchoFila)")
-        for (r in 0 until grid.childCount) {
-            val fila = grid.getChildAt(r) as? LinearLayout ?: continue
-            fila.gravity = Gravity.CENTER_HORIZONTAL
-            for (c in 0 until fila.childCount) {
+        val filas = filasCamarasTcg.size
+        val altoFila = ((alto - filas * etiqueta) / filas).coerceAtLeast(60)
+        filasCamarasTcg.forEachIndexed { r, fila ->
+            val n = fila.childCount
+            // Los jugadores son 3:4 (alto = ancho·4/3) y la mesa y el ambiente 16:9 (·9/16). En una
+            // fila mezclada manda la más alta.
+            val proporcion = if (r == 0) 4f / 3f else 9f / 16f
+            val porAlto = (altoFila / proporcion).toInt()
+            val porAncho = ((anchoTotal - aire * (n - 1)) / n)
+            val ancho = minOf(porAlto, porAncho).coerceAtLeast(80)
+            L.i("tcg", "celular cámaras fila $r: $n tarjetas de ${ancho}px (alto fila $altoFila)")
+            for (c in 0 until n) {
                 val vista = fila.getChildAt(c)
                 (vista.layoutParams as? LinearLayout.LayoutParams)?.let {
                     it.width = ancho
@@ -11230,6 +11242,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     vista.layoutParams = it
                 }
             }
+            fila.gravity = Gravity.CENTER_HORIZONTAL
         }
     }
 
@@ -11360,13 +11373,20 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         fila.addView(b.canvasHost, LinearLayout.LayoutParams(ancho, alto))
         b.canvasHost.aspect = if (tcgVertical) 9f / 16f else 16f / 9f
+        // Acostado el monitor se centra en la columna (arriba y abajo queda el mismo aire); de pie va
+        // pegado arriba.
         panel.addView(
             fila,
             indice.coerceAtLeast(0),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    gravity = Gravity.CENTER
+                }
+            }
         )
         // El programa se queda con el ancho exacto del monitor y el resto es del stream, con solo
         // 6 dp de aire entre los dos.
@@ -11392,21 +11412,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 }
             }
         } else {
-            (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
-                it.width = 0
-                it.height = ViewGroup.LayoutParams.MATCH_PARENT
-                it.weight = 0.58f
-                b.cuerpo.layoutParams = it
-            }
-            cajaStreamTcg?.let { col ->
-                (col.layoutParams as? LinearLayout.LayoutParams)?.let {
-                    it.width = 0
-                    it.height = ViewGroup.LayoutParams.MATCH_PARENT
-                    it.weight = 0.42f
-                    it.marginStart = 6.dp
-                    col.layoutParams = it
-                }
-            }
+            // Acostado los pesos ya los dejó armados `colocarCuerpoYPestanasTcg` (programa, stream y
+            // pestañas en una sola fila): aquí no se tocan, solo se centra el monitor.
         }
     }
 
