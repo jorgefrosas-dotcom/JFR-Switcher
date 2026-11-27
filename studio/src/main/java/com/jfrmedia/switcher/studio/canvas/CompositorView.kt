@@ -64,6 +64,15 @@ class CompositorView @JvmOverloads constructor(
     /** Contador de cuadros dibujados, solo para el diagnóstico cada ~2 segundos. */
     private var drawCuenta = 0
 
+    /** Cuadros por segundo que está dibujando este monitor (se recalcula cada segundo). */
+    @Volatile
+    private var fpsDibujo = 0
+    private var fpsCuenta = 0
+    private var fpsVentanaNs = 0L
+
+    /** fps reales de dibujo del programa. 0 mientras no haya nada que dibujar. */
+    val fps: Int get() = fpsDibujo
+
     private val bridges = arrayOfNulls<FrameBridge>(8)
     private val textures = arrayOfNulls<SourceTexture>(8)
     private val imageTextures = HashMap<Long, ImageTexture>()
@@ -510,6 +519,18 @@ class CompositorView @JvmOverloads constructor(
 
         // Diagnóstico: cada ~2 segundos se anota qué está dibujando este monitor.
         drawCuenta++
+        // fps reales de dibujo: lo que de verdad sale por el programa (Jorge, 27/11/2026). Si la
+        // tablet se ahoga con muchas cámaras o mucha resolución, aquí se ve bajar en vez de
+        // diagnosticarlo «a ojo».
+        val ahoraFps = System.nanoTime()
+        if (fpsVentanaNs == 0L) fpsVentanaNs = ahoraFps
+        fpsCuenta++
+        val transcurridoNs = ahoraFps - fpsVentanaNs
+        if (transcurridoNs >= 1_000_000_000L) {
+            fpsDibujo = (fpsCuenta * 1_000_000_000L / transcurridoNs).toInt()
+            fpsCuenta = 0
+            fpsVentanaNs = ahoraFps
+        }
         if (drawCuenta % 60 == 0) {
             val conVideo = runCatching { scene.cams().count { hasVideo(it.slot) } }.getOrDefault(-1)
             L.i("gl", "monitor ${hashCode()}: ${scene.items.size} ítems, cámaras con cuadro $conVideo")

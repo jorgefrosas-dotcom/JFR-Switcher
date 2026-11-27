@@ -14,7 +14,17 @@ object VideoPresets {
     val MEDIA = VideoPreset("480p", 854, 480, 30, 2600)
     val ALTA = VideoPreset("720p", 1280, 720, 30, 4500)
 
-    val all = listOf(BAJA, MEDIA, ALTA)
+    /**
+     * 1080p para **pocas cámaras**: la grabación ya es 1080p, así que con esto el cuadro entra
+     * 1:1 a la grabación en vez de escalarse, y en el Modo Pokémon se lee el texto de las cartas.
+     *
+     * Cuesta 2.25 veces más píxeles por cámara que 720p (decodificación en la tablet) y unos
+     * 7 Mbps por cámara de red. Con 1 o 2 cámaras está bien; con más, la tablet no aguanta
+     * (Jorge, 27/11/2026).
+     */
+    val FULL = VideoPreset("1080p", 1920, 1080, 30, 7000)
+
+    val all = listOf(BAJA, MEDIA, ALTA, FULL)
 
     fun byLabel(label: String): VideoPreset = all.firstOrNull { it.label == label } ?: MEDIA
 

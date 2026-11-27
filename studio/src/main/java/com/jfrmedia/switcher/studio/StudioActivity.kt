@@ -142,6 +142,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Si está activa, la calidad sube a 720p con pocas cámaras y baja con muchas. */
     private var calidadAuto = true
 
+    /**
+     * En Modo Pokémon la cámara de la **mesa** (la que enfoca las cartas) va a **1080p** aunque el
+     * resto vaya más bajo: es donde hay que leer texto. Se puede apagar en Ajustes.
+     */
+    private var mesaTcgEn1080 = true
+
     /** false = plantilla horizontal (16:9), true = vertical (9:16). */
     private var vertical = false
 
@@ -521,6 +527,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             mbpsActual = mbps
             tempActual = temp
             actualizarEstadoEquipo()
+            // fps reales (27/11/2026): el primero es lo que dibuja el programa y el segundo la
+            // cámara más lenta. Si la tablet se ahoga, el del programa baja de 30 y se ve aquí.
+            val fpsPrograma = runCatching { vistaAlAire().fps }.getOrDefault(0)
+            val fpsCamara = runCatching {
+                hub.all().filter { it.videoTrack != null }
+                    .map { it.fps }.filter { it > 0 }.minOrNull()
+            }.getOrNull()
+            val fpsTexto = if (fpsCamara != null) "fps $fpsPrograma/$fpsCamara" else "fps $fpsPrograma"
             // Los dos van en la misma escala: 100 % = todos los núcleos a tope. Si la tablet no deja
             // leer /proc/stat, el TAB se omite en vez de dejar un «—» que no dice nada.
             val detalle = when {
@@ -528,16 +542,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 // la cabecera es angosta. Se abrevia la subida («0Mbps») y el detalle se muestra en la
                 // tira de arriba, que tiene espacio de sobra.
                 modoTcg && tcgVertical -> String.format(
-                    Locale.US, "CPU %d%% · RAM %d%% · %.0fMbps · %s",
-                    cpu, ramPct, mbps, tempTexto
+                    Locale.US, "CPU %d%% · RAM %d%% · %.0fMbps · %s · %s",
+                    cpu, ramPct, mbps, tempTexto, fpsTexto
                 )
                 cpuTablet >= 0 -> String.format(
-                    Locale.US, "CPU %d%% · TAB %d%% · RAM %d%% · %.1f Mbps · %s",
-                    cpu, cpuTablet, ramPct, mbps, tempTexto
+                    Locale.US, "CPU %d%% · TAB %d%% · RAM %d%% · %.1f Mbps · %s · %s",
+                    cpu, cpuTablet, ramPct, mbps, tempTexto, fpsTexto
                 )
                 else -> String.format(
-                    Locale.US, "CPU %d%% · RAM %d%% · %.1f Mbps · %s",
-                    cpu, ramPct, mbps, tempTexto
+                    Locale.US, "CPU %d%% · RAM %d%% · %.1f Mbps · %s · %s",
+                    cpu, ramPct, mbps, tempTexto, fpsTexto
                 )
             }
             // En 9:16 el detalle vive en la tira de arriba (la cabecera del monitor es angosta).
@@ -782,9 +796,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             when (p.getString(CLAVE_PRESET, VideoPresets.MEDIA.label)) {
                 VideoPresets.BAJA.label -> preset = VideoPresets.BAJA
                 VideoPresets.ALTA.label -> preset = VideoPresets.ALTA
+                VideoPresets.FULL.label -> preset = VideoPresets.FULL
                 // "auto" deja que la app decida según cuántas cámaras haya
                 else -> preset = VideoPresets.MEDIA
             }
+            mesaTcgEn1080 = p.getBoolean(CLAVE_MESA_1080, true)
         }
         // Ajustes de audio guardados: ganancia, silencio y entrada elegida.
         runCatching {
@@ -7626,8 +7642,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         when (preset.label) {
             VideoPresets.BAJA.label -> db.rb360.isChecked = true
             VideoPresets.ALTA.label -> db.rb720.isChecked = true
+            VideoPresets.FULL.label -> db.rb1080.isChecked = true
             else -> db.rb540.isChecked = true
         }
+        // La mesa del Modo Pokémon a 1080p (se lee el texto de las cartas).
+        db.swMesa1080.isChecked = mesaTcgEn1080
         when (modoSesion) {
             "grabar" -> db.rbSoloGrabar.isChecked = true
             "transmitir" -> db.rbSoloTransmitir.isChecked = true
@@ -7764,8 +7783,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             preset = when {
                 db.rb360.isChecked -> VideoPresets.BAJA
                 db.rb720.isChecked -> VideoPresets.ALTA
+                db.rb1080.isChecked -> VideoPresets.FULL
                 else -> VideoPresets.MEDIA
             }
+            mesaTcgEn1080 = db.swMesa1080.isChecked
             modoSesion = when {
                 db.rbSoloGrabar.isChecked -> "grabar"
                 db.rbSoloTransmitir.isChecked -> "transmitir"
@@ -7824,6 +7845,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             .putBoolean(CLAVE_AUTO_KBPS, bitrateAuto)
             .putBoolean(CLAVE_REC_AUDIO, recAudio)
             .putString(CLAVE_PRESET, preset.label)
+            .putBoolean(CLAVE_MESA_1080, mesaTcgEn1080)
             .apply()
     }
 
@@ -7847,18 +7869,33 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     }
 
     /**
-     * Calidad efectiva. En modo automático se pide 720p mientras haya pocas cámaras
-     * (más detalle en el visor) y 480p cuando hay muchas (para que la tablet no sufra).
+     * Calidad efectiva. En modo automático se pide **1080p con 1 o 2 cámaras**, 720p con 3 o 4 y
+     * 480p con más: la tablet decodifica todo, así que la calidad baja antes de que se trabe.
      */
     private fun presetEfectivo(): VideoPreset {
         if (!calidadAuto) return preset
         val cuantas = hub.all().count { it.videoTrack != null }
-        return if (cuantas <= 2) VideoPresets.ALTA else VideoPresets.MEDIA
+        return when {
+            cuantas <= 2 -> VideoPresets.FULL
+            cuantas <= 4 -> VideoPresets.ALTA
+            else -> VideoPresets.MEDIA
+        }
+    }
+
+    /**
+     * Calidad que se le pide a **esa** cámara. La mesa del Modo Pokémon va aparte: es la que
+     * enfoca las cartas y necesita 1080p aunque los jugadores vayan en 720p o menos.
+     */
+    private fun calidadDeSesion(session: CameraSession): VideoPreset {
+        val global = presetEfectivo()
+        if (!mesaTcgEn1080) return global
+        if (!modoTcg || session.slot != SLOT_MESA_TCG) return global
+        return VideoPresets.FULL
     }
 
     private fun applyQualityToCameras() {
-        val calidad = presetEfectivo()
         hub.all().forEach { session ->
+            val calidad = calidadDeSesion(session)
             session.preset = calidad
             session.sendCmd(
                 Msg.builder(Proto.CMD)
@@ -11473,6 +11510,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         private const val CLAVE_TABLET_FRONTAL = "tablet_cam_frontal"
         private const val CLAVE_VERTICAL = "vertical"
         private const val CLAVE_MEDIOS = "medios_recientes"
+
+        /** La mesa del Modo Pokémon pide 1080p aparte del resto de las cámaras. */
+        private const val CLAVE_MESA_1080 = "mesa_1080"
+
+        /** Slot de la cámara que enfoca la mesa en Modo Pokémon TCG. */
+        private const val SLOT_MESA_TCG = 2
 
         /** Cuántos medios se recuerdan entre sesiones (los últimos que se usaron). */
         private const val MEDIOS_RECIENTES = 10
