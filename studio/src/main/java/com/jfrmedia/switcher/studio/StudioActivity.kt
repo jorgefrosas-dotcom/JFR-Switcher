@@ -3437,6 +3437,37 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // En celular las pestañas necesitan saber dónde terminan las cámaras y empiezan los grupos.
         filasCamaras = plan.size
 
+        /** Crea y configura una tarjeta de fuente, sin colocarla. */
+        fun crearTarjeta(index: Int): SourceTileView {
+            val tile = SourceTileView(this)
+            // Las tarjetas siguen la forma del lienzo (en Modo Studio vertical van a 3:4).
+            // En Modo Pokémon TCG cada tarjeta tiene la forma de su cámara en el programa: los
+            // jugadores verticales (3:4) y la mesa y el ambiente horizontales (16:9).
+            tile.modoAspecto(
+                if (!modoTcg) aspectoFuente
+                else if (index <= 1) 3f / 4f
+                else 16f / 9f
+            )
+            // Con 6 cámaras en una fila hacen falta letras más chicas; en el celular vertical las
+            // tarjetas son angostas y también. En Modo Pokémon TCG los jugadores van a media columna,
+            // así que las letras también se achican: si no, «Sin conectar» y «Jugador 1» salen
+            // cortados (23/11/2026).
+            tile.modoCompacto(modoTcg || (modoStudio && studioVertical) || (esPantallaCelular() && vertical))
+            // En Modo Pokémon las tarjetas son anchas (dos columnas): se queda el rótulo normal con
+            // «Sin conectar» y no el ultra compacto (Jorge, 27/11/2026).
+            if (esPantallaCelular() && vertical && !modoTcg) tile.modoMuyCompacto()
+            if (index == LocalCam.SLOT) {
+                tile.setup(index) { onTileTap(LocalCam.SLOT) }
+                tile.setEstadoLocal(localCam.encendida, nombreCamaraTablet())
+            } else if (esPantallaCelular() && index == LocalCam.SLOT_FRONT) {
+                tile.setup(index) { onTileTap(LocalCam.SLOT_FRONT) }
+                tile.setEstadoLocal(localCam2.encendida, "Frente")
+            } else {
+                tile.setup(index) { onTileTap(index) }
+            }
+            return tile
+        }
+
         for (celdas in plan) {
             val filaView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             grid.addView(
@@ -3451,34 +3482,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     filaView.addView(Space(this), celdaParams())
                     continue
                 }
-                val tile = SourceTileView(this)
-                // Las tarjetas siguen la forma del lienzo (en Modo Studio vertical van a 3:4).
-                // En Modo Pokémon TCG cada tarjeta tiene la forma de su cámara en el programa: los
-                // jugadores verticales (3:4) y la mesa y el ambiente horizontales (16:9).
-                tile.modoAspecto(
-                    if (!modoTcg) aspectoFuente
-                    // En el celular las 4 tarjetas van en 2×2 y se ven completas sin bajar (16:9).
-                    else if (esPantallaCelular()) 16f / 9f
-                    else if (index <= 1) 3f / 4f
-                    else 16f / 9f
-                )
-                // Con 6 cámaras en una fila hacen falta letras más chicas; en el celular vertical
-                // las tarjetas son angostas y también (Jorge, 29/10: «sí caben si son más chicos»).
-                // En Modo Pokémon TCG los jugadores van a media columna, así que las letras también se
-                // achican: si no, «Sin conectar» y «Jugador 1» salen cortados (23/11/2026).
-                tile.modoCompacto(
-                    modoTcg || (modoStudio && studioVertical) || (esPantallaCelular() && vertical)
-                )
-                if (esPantallaCelular() && vertical) tile.modoMuyCompacto()
-                if (index == LocalCam.SLOT) {
-                    tile.setup(index) { onTileTap(LocalCam.SLOT) }
-                    tile.setEstadoLocal(localCam.encendida, nombreCamaraTablet())
-                } else if (esPantallaCelular() && index == LocalCam.SLOT_FRONT) {
-                    tile.setup(index) { onTileTap(LocalCam.SLOT_FRONT) }
-                    tile.setEstadoLocal(localCam2.encendida, "Frente")
-                } else {
-                    tile.setup(index) { onTileTap(index) }
-                }
+                val tile = crearTarjeta(index)
                 filaView.addView(tile, celdaParams())
                 tiles.add(tile)
             }
@@ -10455,6 +10459,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             b.slotControles.visibility = View.GONE
             // La parrilla se rehace para que los botones caigan en el bloque de la pestaña Partida.
             runCatching { buildSourcesGrid() }
+            // Y el ancho de las dos columnas de cámaras se calcula con el alto real.
+            b.cuerpo.postDelayed({ runCatching { ajustarColumnasCamarasTcg() } }, 300)
             ocultarSeccionesTcg()
             L.i("tcg", "panel repartido en las pestañas del celular")
             iniciarConsultasFacebook()
@@ -11143,6 +11149,52 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     if (activa) R.color.bg_root else R.color.text_secondary
                 )
             )
+        }
+        // Al abrir la pestaña de cámaras se recalcula el ancho de sus dos columnas con el alto real.
+        if (pestanaTcg == 2) {
+            cajasPestanaTcg.getOrNull(2)?.post { runCatching { ajustarColumnasCamarasTcg() } }
+        }
+    }
+
+    /**
+     * Ajusta el ancho de las dos columnas de cámaras del celular para que los cuatro cuadros entren
+     * **sin bajar**: el ancho sale del alto disponible y de la forma de cada cámara (3:4 los
+     * jugadores, 16:9 la mesa y el ambiente). Jorge, 27/11/2026.
+     */
+    private fun ajustarColumnasCamarasTcg() {
+        val grid = b.llGrid
+        val caja = cajasPestanaTcg.getOrNull(2) ?: return
+        val alto = caja.height
+        val anchoTotal = caja.width - caja.paddingStart - caja.paddingEnd
+        if (alto <= 0 || anchoTotal <= 0 || grid.childCount < 2) return
+        // El alto de cada tarjeta es el de su forma (3:4 los jugadores, 16:9 la mesa y el ambiente)
+        // más el rótulo. Con eso sale el ancho de las dos columnas para que las cuatro entren sin
+        // bajar y los jugadores queden lo más grandes posible (Jorge, 27/11/2026).
+        // El rótulo de cada tarjeta (nombre, estado y punto) mide ~46 dp de alto: se descuenta del
+        // alto disponible antes de repartir el resto entre las dos filas.
+        val etiqueta = 48.dp
+        val aire = 6.dp
+        // Alto por unidad de ancho de las dos filas: los jugadores son 3:4 (alto = ancho·4/3) y la
+        // mesa y el ambiente 16:9 (alto = ancho·9/16).
+        val denominador = (4f / 3f) + (9f / 16f)
+        // Dos límites: el alto que hay y el ancho de la pantalla (el que mande).
+        val porAlto = ((alto - 2 * etiqueta - aire) / denominador).toInt()
+        val porAncho = ((anchoTotal - aire) / 2)
+        val ancho = minOf(porAlto, porAncho).coerceAtLeast(80)
+        val anchoFila = 2 * ancho + aire
+        L.i("tcg", "celular cámaras: tarjetas de ${ancho}px (alto $alto, fila $anchoFila)")
+        for (r in 0 until grid.childCount) {
+            val fila = grid.getChildAt(r) as? LinearLayout ?: continue
+            fila.gravity = Gravity.CENTER_HORIZONTAL
+            for (c in 0 until fila.childCount) {
+                val vista = fila.getChildAt(c)
+                (vista.layoutParams as? LinearLayout.LayoutParams)?.let {
+                    it.width = ancho
+                    it.weight = 0f
+                    it.marginStart = if (c == 0) 0 else aire
+                    vista.layoutParams = it
+                }
+            }
         }
     }
 
