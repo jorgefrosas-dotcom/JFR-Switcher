@@ -10460,11 +10460,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             }.also { contenedorAccionesTcg = it }
             cajasPestanaTcg.getOrNull(1)?.let { caja ->
                 caja.addView(filaCronometroCompacta())
+                // Con peso: las tres filas de botones se reparten todo el alto de la pestaña y no
+                // queda un hueco muerto abajo (Jorge, 27/11/2026).
                 caja.addView(
                     acciones,
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
+                        0,
+                        1f
                     )
                 )
             }
@@ -10481,6 +10484,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             b.slotControles.visibility = View.GONE
             // La parrilla se rehace para que los botones caigan en el bloque de la pestaña Partida.
             runCatching { buildSourcesGrid() }
+            // Los botones de la pestaña Partida se reparten el alto disponible.
+            estirarBotonesTcg()
             // Y el ancho de las dos columnas de cámaras se calcula con el alto real.
             b.cuerpo.postDelayed({ runCatching { ajustarColumnasCamarasTcg() } }, 300)
             ocultarSeccionesTcg()
@@ -11034,6 +11039,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             val caja = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(4.dp, 2.dp, 4.dp, 4.dp)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
             }
             val scroll = ScrollView(this).apply {
                 isFillViewport = true
@@ -11201,8 +11210,36 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         }
         // Al abrir la pestaña de cámaras se recalcula el ancho de sus dos columnas con el alto real.
+        if (pestanaTcg == 1) runCatching { estirarBotonesTcg() }
         if (pestanaTcg == 2) {
             cajasPestanaTcg.getOrNull(2)?.post { runCatching { ajustarColumnasCamarasTcg() } }
+        }
+    }
+
+    /**
+     * Reparte el alto de la pestaña **Partida** entre las tres filas de botones: así no queda un
+     * hueco muerto abajo y los botones se tocan más fácil con el dedo (Jorge, 27/11/2026).
+     */
+    private fun estirarBotonesTcg() {
+        val cont = contenedorAccionesTcg ?: return
+        for (i in 0 until cont.childCount) {
+            val fila = cont.getChildAt(i)
+            (fila.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.height = 0
+                it.weight = 1f
+                it.topMargin = if (i == 0) 0 else 6.dp
+                fila.layoutParams = it
+            }
+            if (fila is LinearLayout) {
+                for (b in 0 until fila.childCount) {
+                    val boton = fila.getChildAt(b)
+                    (boton.layoutParams as? LinearLayout.LayoutParams)?.let {
+                        it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                        boton.layoutParams = it
+                    }
+                }
+                fila.gravity = Gravity.CENTER_VERTICAL
+            }
         }
     }
 
@@ -11223,17 +11260,21 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         val etiqueta = 48.dp
         val aire = 6.dp
         val filas = filasCamarasTcg.size
-        val altoFila = ((alto - filas * etiqueta) / filas).coerceAtLeast(60)
-        filasCamarasTcg.forEachIndexed { r, fila ->
-            val n = fila.childCount
-            // Los jugadores son 3:4 (alto = ancho·4/3) y la mesa y el ambiente 16:9 (·9/16). En una
-            // fila mezclada manda la más alta.
-            val proporcion = if (r == 0) 4f / 3f else 9f / 16f
-            val porAlto = (altoFila / proporcion).toInt()
-            val porAncho = ((anchoTotal - aire * (n - 1)) / n)
-            val ancho = minOf(porAlto, porAncho).coerceAtLeast(80)
-            L.i("tcg", "celular cámaras fila $r: $n tarjetas de ${ancho}px (alto fila $altoFila)")
-            for (c in 0 until n) {
+        // Un **mismo ancho** para todas las filas (así las columnas quedan alineadas) y el alto
+        // repartido entre ellas según la forma de cada una: los jugadores son 3:4 (alto = ancho·4/3)
+        // y la mesa y el ambiente 16:9 (alto = ancho·9/16).
+        var sumaProporciones = 0f
+        filasCamarasTcg.forEachIndexed { r, _ ->
+            sumaProporciones += if (r == 0) 4f / 3f else 9f / 16f
+        }
+        val altoUtil = (alto - filas * etiqueta - (filas - 1) * aire).coerceAtLeast(120)
+        val porAlto = (altoUtil / sumaProporciones).toInt()
+        val maxN = filasCamarasTcg.maxOf { it.childCount }.coerceAtLeast(1)
+        val porAncho = ((anchoTotal - aire * (maxN - 1)) / maxN)
+        val ancho = minOf(porAlto, porAncho).coerceAtLeast(80)
+        L.i("tcg", "celular cámaras: tarjetas de ${ancho}px · $filas fila(s) · hasta $maxN por fila (alto $alto)")
+        filasCamarasTcg.forEach { fila ->
+            for (c in 0 until fila.childCount) {
                 val vista = fila.getChildAt(c)
                 (vista.layoutParams as? LinearLayout.LayoutParams)?.let {
                     it.width = ancho
