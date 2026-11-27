@@ -10396,7 +10396,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 if (arrancar) alternarCronometroTcg() else reiniciarCronometroTcg()
             }
         }, { mazoId -> com.jfrmedia.switcher.studio.tcg.Mazos.iconos(this, mazoId) },
-            enColumna = tcgVertical
+            // En el celular las tarjetas van siempre una debajo de otra: la columna de pestañas es
+            // angosta y lado a lado no caben (Jorge, 27/11/2026).
+            enColumna = tcgVertical || esPantallaCelular()
         )
         panel.refrescar(estadoTcg)
         panelTcg = panel
