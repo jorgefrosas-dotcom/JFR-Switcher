@@ -524,7 +524,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // Los dos van en la misma escala: 100 % = todos los núcleos a tope. Si la tablet no deja
             // leer /proc/stat, el TAB se omite en vez de dejar un «—» que no dice nada.
             val detalle = when {
-                // Modo Pokémon en 9:16: la columna del programa se ajusta al ancho del monitor, así que
+                // Modo Pokémon en el **celular**: la barra del programa es ancha, pero sin la subida
+                // para que entre completa en una línea (Jorge, 27/11/2026).
+                modoTcg && esPantallaCelular() -> String.format(
+                    Locale.US, "CPU %d%% · RAM %d%% · %s", cpu, ramPct, tempTexto
+                )
+                // Modo Pokémon en 9:16 de tablet: la columna del programa se ajusta al ancho del monitor, así que
                 // la cabecera es angosta. Se abrevia la subida («0Mbps») y el detalle se muestra en la
                 // tira de arriba, que tiene espacio de sobra.
                 modoTcg && tcgVertical -> String.format(
@@ -581,9 +586,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private fun cabeceraEstrecha(): Boolean = when {
         modoStudio -> studioVertical
-        // En el Modo Pokémon vertical la cabecera se ajusta al ancho del monitor (angosto): solo cabe
-        // «PROGRAMA», y el CPU/RAM/temperatura bajan a la tira de arriba.
-        modoTcg -> tcgVertical
+        // En el Modo Pokémon vertical de **tablet** la cabecera se ajusta al ancho del monitor
+        // (angosto): solo cabe «PROGRAMA» y el CPU/RAM/temperatura bajan a la tira de arriba. En el
+        // **celular** hay ancho de sobra y Jorge quiere ver CPU, RAM, subida y temperatura ahí
+        // (Jorge, 27/11/2026).
+        modoTcg -> tcgVertical && !esPantallaCelular()
         else -> vertical
     }
 
@@ -3416,12 +3423,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // 7 fuentes: 6 cámaras remotas + la cámara del equipo (que rota entre frontal y trasera).
         // En Modo Pokémon TCG son 4 fuentes fijas: Jugador 1, Jugador 2, Mesa y Ambiente.
         val total = if (modoTcg) 4 else if (vertical && !modoStudio && !esPantallaCelular()) 6 else 7
-        // Modo Pokémon TCG: los dos jugadores arriba (verticales, media columna cada uno), la **mesa
-        // a todo lo ancho** en la segunda fila y **el ambiente debajo** en la tercera, las dos
-        // horizontales como estaban antes (Jorge, 23/11/2026). Los demás modos siguen con la parrilla
-        // pareja de siempre.
+        // Modo Pokémon TCG en **tablet**: los dos jugadores arriba (verticales), la **mesa a todo lo
+        // ancho** y **el ambiente debajo**. En **celular** van las cuatro en una parrilla de 2×2 para
+        // que se vean completas sin bajar (Jorge, 27/11/2026).
         val plan: List<List<Int>> = if (modoTcg) {
-            listOf(listOf(0, 1), listOf(2), listOf(3))
+            if (esPantallaCelular()) listOf(listOf(0, 1), listOf(2, 3))
+            else listOf(listOf(0, 1), listOf(2), listOf(3))
         } else {
             (0 until (total + cols - 1) / cols).map { fila ->
                 (0 until cols).map { col -> fila * cols + col }
@@ -3450,6 +3457,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 // jugadores verticales (3:4) y la mesa y el ambiente horizontales (16:9).
                 tile.modoAspecto(
                     if (!modoTcg) aspectoFuente
+                    // En el celular las 4 tarjetas van en 2×2 y se ven completas sin bajar (16:9).
+                    else if (esPantallaCelular()) 16f / 9f
                     else if (index <= 1) 3f / 4f
                     else 16f / 9f
                 )
@@ -10411,11 +10420,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
-            cajasPestanaTcg.getOrNull(3)?.addView(
+            // Los comentarios y espectadores van **fijos a la derecha del programa**.
+            cajaStreamTcg?.addView(
                 panel.vistaHerramientas,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
+                    ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
             // Bloque de botones de la partida + el cronómetro, en la pestaña Partida.
@@ -10940,6 +10950,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Columna con la tira y la pestaña activa. */
     private var columnaPestanasTcg: LinearLayout? = null
 
+    /** Comentarios y espectadores: **fijo a la derecha del programa**, no en una pestaña. */
+    private var cajaStreamTcg: LinearLayout? = null
+
     /** Envoltorios con su scroll, uno por pestaña: se muestra el activo y se esconden los demás. */
     private val envoltoriosPestanaTcg = ArrayList<View>()
 
@@ -10954,8 +10967,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Cronómetro de la pestaña Partida (en celular el panel de comentarios queda en otra pestaña). */
     private var cronoCompactoTcg: TextView? = null
 
-    /** Nombres de las pestañas, en orden. */
-    private val NOMBRES_PESTANAS_TCG = arrayOf("Jugadores", "Partida", "Cámaras", "Stream")
+    /** Nombres de las pestañas, en orden. El stream NO está aquí: va fijo al lado del programa. */
+    private val NOMBRES_PESTANAS_TCG = arrayOf("Jugadores", "Partida", "Cámaras")
 
     /**
      * Arma la tira de pestañas y las cuatro cajas, y las cuelga debajo del programa.
@@ -11010,25 +11023,44 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         tiraPestanasTcg = tira
         cajaPestanasTcg = contenedor
+        // La columna del stream (comentarios y espectadores) se arma aquí y se coloca al lado del
+        // programa: queda **fija**, siempre a la vista (Jorge, 27/11/2026).
+        cajaStreamTcg = cajaStreamTcg ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         pestanaTcg = 0
         mostrarPestanaTcg(0)
     }
 
     /**
-     * Coloca programa y pestañas en la pantalla del celular.
+     * Coloca programa, stream y pestañas en la pantalla del celular.
      *
-     * - **De pie**: el programa arriba (dos tercios del alto) y las pestañas debajo.
-     * - **Acostado**: el programa a la izquierda y las pestañas en una columna a la derecha, que es
-     *   lo que aprovecha el ancho cuando el teléfono gira (Jorge, 27/11/2026).
-     *
-     * Se reparte con **pesos**, así funciona igual en cualquier ventana (girado, ventana flotante,
-     * pantalla completa) sin depender de medidas fijas.
+     * Arriba: el **programa a la izquierda** (un poco más chico) y los **comentarios del stream fijos a
+     * la derecha**. Debajo: la tira de pestañas y la pestaña activa, que se lleva el resto del alto
+     * (Jorge, 27/11/2026).
      */
     private fun colocarCuerpoYPestanasTcg() {
         val tira = tiraPestanasTcg ?: return
         val contenedor = cajaPestanasTcg ?: return
+        val stream = cajaStreamTcg ?: return
         val dePie = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
-        // La columna de pestañas: la tira arriba y la pestaña activa debajo (con su scroll).
+
+        // 1) Fila de arriba: programa + stream.
+        (b.cuerpo.parent as? ViewGroup)?.removeView(b.cuerpo)
+        (stream.parent as? ViewGroup)?.removeView(stream)
+        val fila = filaCuerpoTcg ?: LinearLayout(this).also { filaCuerpoTcg = it }
+        fila.removeAllViews()
+        fila.orientation = LinearLayout.HORIZONTAL
+        b.cuerpo.layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.62f else 0.66f
+        )
+        stream.layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.38f else 0.34f
+        )
+        fila.addView(b.cuerpo)
+        fila.addView(stream)
+
+        // 2) Columna de pestañas: la tira y el contenido.
         (tira.parent as? ViewGroup)?.removeView(tira)
         (contenedor.parent as? ViewGroup)?.removeView(contenedor)
         val columna = columnaPestanasTcg ?: LinearLayout(this).apply {
@@ -11046,30 +11078,20 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             contenedor,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         )
-        // La fila: programa + columna de pestañas.
-        (b.cuerpo.parent as? ViewGroup)?.removeView(b.cuerpo)
-        val fila = filaCuerpoTcg ?: LinearLayout(this).also { filaCuerpoTcg = it }
-        fila.removeAllViews()
-        fila.orientation = if (dePie) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        b.cuerpo.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.66f else 0.60f
-        )
-        columna.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.34f else 0.40f
-        )
-        if (dePie) {
-            fila.addView(b.cuerpo)
-            fila.addView(columna)
-        } else {
-            // Acostado: ancho para el programa y ancho para las pestañas.
-            b.cuerpo.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.60f)
-            columna.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.40f)
-            fila.addView(b.cuerpo)
-            fila.addView(columna)
-        }
+
+        // 3) En la pantalla: barra · (programa + stream) · pestañas. Con pesos se adapta a cualquier
+        //    ventana; de pie el programa se queda con la mitad y las tarjetas con la otra.
         b.contenido.addView(
             fila,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.48f else 0.55f
+            )
+        )
+        b.contenido.addView(
+            columna,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.52f else 0.45f
+            )
         )
     }
 
@@ -11095,6 +11117,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         cajaPestanasTcg = null
         filaCuerpoTcg = null
         columnaPestanasTcg = null
+        cajaStreamTcg?.let { col ->
+            (col.parent as? ViewGroup)?.removeView(col)
+            col.removeAllViews()
+        }
+        cajaStreamTcg = null
         envoltoriosPestanaTcg.clear()
         cajasPestanaTcg.clear()
         chipsPestanaTcg.clear()
@@ -11147,6 +11174,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             b.txtTimer.layoutParams = it
         }
         b.txtTimer.textSize = 12f
+        // La resolución del lienzo no cabe junto a los indicadores del sistema: el chip de arriba ya
+        // dice el formato y la resolución está en Ajustes (Jorge, 27/11/2026).
+        b.txtCanvasInfo.visibility = View.GONE
         (b.btnRecord.layoutParams as? LinearLayout.LayoutParams)?.let {
             it.width = 84.dp
             it.height = 38.dp
