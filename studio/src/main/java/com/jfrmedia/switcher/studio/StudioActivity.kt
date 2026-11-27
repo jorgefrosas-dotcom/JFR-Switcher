@@ -11068,10 +11068,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         fila.removeAllViews()
         fila.orientation = LinearLayout.HORIZONTAL
         b.cuerpo.layoutParams = LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.62f else 0.66f
+            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.62f else 0.58f
         )
         stream.layoutParams = LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.38f else 0.34f
+            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.38f else 0.42f
         )
         fila.addView(b.cuerpo)
         fila.addView(stream)
@@ -11095,20 +11095,45 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         )
 
-        // 3) En la pantalla: barra · (programa + stream) · pestañas. Con pesos se adapta a cualquier
-        //    ventana; de pie el programa se queda con la mitad y las tarjetas con la otra.
-        b.contenido.addView(
-            fila,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.53f else 0.60f
+        // 3) En la pantalla:
+        //    - **de pie**: barra · (programa + stream) · pestañas, repartido por alto.
+        //    - **acostado**: en una sola fila de tres columnas, programa · stream · pestañas, así el
+        //      programa usa toda la altura y las tarjetas quedan al costado, como en la tablet
+        //      (Jorge, 27/11/2026).
+        if (dePie) {
+            b.contenido.addView(
+                fila,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.53f)
             )
-        )
-        b.contenido.addView(
-            columna,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.47f else 0.40f
+            b.contenido.addView(
+                columna,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.47f)
             )
-        )
+        } else {
+            (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 0.62f
+                b.cuerpo.layoutParams = it
+            }
+            (stream.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 0.15f
+                it.marginStart = 6.dp
+                stream.layoutParams = it
+            }
+            fila.addView(
+                columna,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.41f).apply {
+                    marginStart = 6.dp
+                }
+            )
+            b.contenido.addView(
+                fila,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            )
+        }
     }
 
     /** Quita la tira y las cajas del celular (al salir del modo o al pasar a tablet). */
@@ -11331,7 +11356,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             orientation = LinearLayout.HORIZONTAL
             // Pegado a la izquierda: el monitor no se centra, así no queda un hueco muerto antes de
             // la caja de comentarios (Jorge, 27/11/2026).
-            gravity = Gravity.START or Gravity.TOP
+            gravity = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) Gravity.CENTER else (Gravity.START or Gravity.TOP)
         }
         fila.addView(b.canvasHost, LinearLayout.LayoutParams(ancho, alto))
         b.canvasHost.aspect = if (tcgVertical) 9f / 16f else 16f / 9f
@@ -11345,20 +11370,42 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         )
         // El programa se queda con el ancho exacto del monitor y el resto es del stream, con solo
         // 6 dp de aire entre los dos.
-        val anchoCuerpo = ancho + panel.paddingStart + panel.paddingEnd
-        (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
-            it.width = anchoCuerpo
-            it.height = ViewGroup.LayoutParams.MATCH_PARENT
-            it.weight = 0f
-            b.cuerpo.layoutParams = it
-        }
-        cajaStreamTcg?.let { col ->
-            (col.layoutParams as? LinearLayout.LayoutParams)?.let {
+        // Acostado el programa se centra en su columna y el stream toma su parte por peso: si se
+        // aplicara el ancho exacto, el stream se quedaría con todo el ancho sobrante y quedaría
+        // desbalanceado (Jorge, 27/11/2026).
+        val dePie = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        if (dePie) {
+            val anchoCuerpo = ancho + panel.paddingStart + panel.paddingEnd
+            (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = anchoCuerpo
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 0f
+                b.cuerpo.layoutParams = it
+            }
+            cajaStreamTcg?.let { col ->
+                (col.layoutParams as? LinearLayout.LayoutParams)?.let {
+                    it.width = 0
+                    it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                    it.weight = 1f
+                    it.marginStart = 6.dp
+                    col.layoutParams = it
+                }
+            }
+        } else {
+            (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
                 it.width = 0
                 it.height = ViewGroup.LayoutParams.MATCH_PARENT
-                it.weight = 1f
-                it.marginStart = 6.dp
-                col.layoutParams = it
+                it.weight = 0.58f
+                b.cuerpo.layoutParams = it
+            }
+            cajaStreamTcg?.let { col ->
+                (col.layoutParams as? LinearLayout.LayoutParams)?.let {
+                    it.width = 0
+                    it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                    it.weight = 0.42f
+                    it.marginStart = 6.dp
+                    col.layoutParams = it
+                }
             }
         }
     }
