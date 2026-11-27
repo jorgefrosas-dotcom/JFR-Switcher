@@ -11084,13 +11084,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         b.contenido.addView(
             fila,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.48f else 0.55f
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.56f else 0.60f
             )
         )
         b.contenido.addView(
             columna,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.52f else 0.45f
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, if (dePie) 0.44f else 0.40f
             )
         )
     }
@@ -11262,7 +11262,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (b.canvasHost.parent === panel) panel.removeView(b.canvasHost)
         val fila = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            // Pegado a la izquierda: el monitor no se centra, así no queda un hueco muerto antes de
+            // la caja de comentarios (Jorge, 27/11/2026).
+            gravity = Gravity.START or Gravity.TOP
         }
         fila.addView(b.canvasHost, LinearLayout.LayoutParams(ancho, alto))
         b.canvasHost.aspect = if (tcgVertical) 9f / 16f else 16f / 9f
@@ -11274,6 +11276,24 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
+        // El programa se queda con el ancho exacto del monitor y el resto es del stream, con solo
+        // 6 dp de aire entre los dos.
+        val anchoCuerpo = ancho + panel.paddingStart + panel.paddingEnd
+        (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.width = anchoCuerpo
+            it.height = ViewGroup.LayoutParams.MATCH_PARENT
+            it.weight = 0f
+            b.cuerpo.layoutParams = it
+        }
+        cajaStreamTcg?.let { col ->
+            (col.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 1f
+                it.marginStart = 6.dp
+                col.layoutParams = it
+            }
+        }
     }
 
     /**
