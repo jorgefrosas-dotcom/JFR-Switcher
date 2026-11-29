@@ -195,7 +195,25 @@
                 android:text="720p — más detalle, más carga"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rb1080"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:buttonTint="@color/accent"
+                android:text="1080p — solo con 1 o 2 cámaras (la tablet no aguanta más)"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
         </RadioGroup>
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/swMesa1080"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Mesa del Modo Pokémon a 1080p (se leen mejor las cartas)"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
 
         <TextView
             style="@style/Txt.Micro"
