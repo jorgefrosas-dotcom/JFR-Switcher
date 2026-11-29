@@ -7941,6 +7941,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         hub.all().forEach { session ->
             val calidad = calidadDeSesion(session)
             session.preset = calidad
+            // Queda en el registro qué calidad se le pidió a cada cámara: así se comprueba de un
+            // vistazo el interruptor de la mesa (slot 2 a 1080p aunque el resto vaya en 720p).
+            L.i(
+                "calidad",
+                "slot ${session.slot} → ${calidad.width}x${calidad.height}@${calidad.fps} " +
+                    "(${calidad.kbps} kbps)" +
+                    if (modoTcg && session.slot == SLOT_MESA_TCG) " · mesa del Modo Pokémon" else ""
+            )
             session.sendCmd(
                 Msg.builder(Proto.CMD)
                     .put(Proto.K_ACTION, Proto.A_QUALITY)
