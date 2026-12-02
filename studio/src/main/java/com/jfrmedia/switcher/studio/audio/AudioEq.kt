@@ -12,7 +12,7 @@ import kotlin.math.sqrt
  * entrada (lo que se graba) y para la salida de monitoreo. Es un EQ real: no es un
  * simple volumen por banda, cada banda es un filtro con su frecuencia central y su Q.
  */
-class AudioEq(private val sampleRate: Int = 44100) {
+class AudioEq(private val sampleRate: Int = 48000) {
 
     companion object {
         /** Frecuencias centrales de las 5 bandas. */

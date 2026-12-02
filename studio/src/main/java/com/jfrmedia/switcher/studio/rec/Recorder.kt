@@ -118,6 +118,9 @@ class Recorder(private val context: Context) {
     private var audioRecord: AudioRecord? = null
     private var audioBufferSize = 0
 
+    /** Canales que entrega la captura: 2 si el aparato externo los ofrece, 1 si no. */
+    private var canalesAudio = 1
+
     @Volatile
     private var audioFailed = false
 
@@ -346,13 +349,54 @@ class Recorder(private val context: Context) {
 
     // ------------------------------------------------------------------ audio
 
+    /**
+     * Cuántos canales pedirle al aparato: 2 si la entrada externa los ofrece (receptores de dos
+     * transmisores, como el CM28), 1 en cualquier otro caso.
+     */
+    private fun canalesDeEntrada(d: android.media.AudioDeviceInfo?): Int {
+        if (d == null) return 1
+        val max = runCatching { d.channelCounts.maxOrNull() ?: 1 }.getOrDefault(1)
+        return if (max >= 2) 2 else 1
+    }
+
+    /**
+     * Mezcla un bloque estéreo de 16 bits a mono promediando L y R. Devuelve los bytes escritos.
+     * Se mezcla aquí, y no en el codificador, para que el archivo siga saliendo **mono** pero con
+     * los dos micrófonos sumados (si el receptor entrega uno en cada canal).
+     */
+    private fun mezclarAmono(estereo: ByteArray, bytes: Int, mono: ByteArray): Int {
+        var i = 0
+        var j = 0
+        while (i + 3 < bytes && j + 1 < mono.size) {
+            val l = ((estereo[i].toInt() and 0xFF) or (estereo[i + 1].toInt() shl 8)).toShort().toInt()
+            val r = ((estereo[i + 2].toInt() and 0xFF) or (estereo[i + 3].toInt() shl 8)).toShort().toInt()
+            val m = ((l + r) / 2).coerceIn(-32768, 32767)
+            mono[j] = (m and 0xFF).toByte()
+            mono[j + 1] = ((m shr 8) and 0xFF).toByte()
+            i += 4
+            j += 2
+        }
+        return j
+    }
+
     private fun startAudio(): Boolean {
         return try {
-            val sampleRate = 44100
+            // 48 kHz: es lo que entrega el CM28 (y casi cualquier interfaz USB). Android remuestrea
+            // si se pide 44,1, así que grabar a 48 evita ese paso.
+            val sampleRate = 48000
             val channels = 1
+            // Un receptor de dos transmisores puede entregar dos canales (L y R). Se capturan los
+            // dos y se mezclan a mono para que no se pierda ninguno; si el aparato es mono, se abre
+            // mono como siempre. El archivo sigue siendo mono.
+            val canales = canalesDeEntrada(entradaDispositivo)
+            val mascara = if (canales == 2) {
+                AudioFormat.CHANNEL_IN_STEREO
+            } else {
+                AudioFormat.CHANNEL_IN_MONO
+            }
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
+                mascara,
                 AudioFormat.ENCODING_PCM_16BIT
             )
             if (minBuf <= 0) return false
@@ -385,7 +429,7 @@ class Recorder(private val context: Context) {
             val rec = AudioRecord(
                 fuente,
                 sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
+                mascara,
                 AudioFormat.ENCODING_PCM_16BIT,
                 audioBufferSize
             )
@@ -394,6 +438,8 @@ class Recorder(private val context: Context) {
                 return false
             }
             audioRecord = rec
+            canalesAudio = canales
+            L.i("rec", "entrada: $canales canal(es) a $sampleRate Hz")
             if (entrada != null) {
                 val aplicada = runCatching { rec.setPreferredDevice(entrada) }.getOrDefault(false)
                 L.i(
@@ -495,14 +541,16 @@ class Recorder(private val context: Context) {
         val codec = audioCodec ?: return
         val rec = audioRecord ?: return
         val bufferInfo = MediaCodec.BufferInfo()
-        val pcm = ByteArray(audioBufferSize)
+        // Lo que entrega el aparato (estéreo si tiene dos canales) y el resultado ya mezclado a mono.
+        val crudo = ByteArray(audioBufferSize)
+        val mono = ByteArray(audioBufferSize / 2 + 2)
         var totalSamples = 0L
         var silentReads = 0
 
         while (running) {
             try {
-                val read = rec.read(pcm, 0, pcm.size)
-                if (read <= 0) {
+                val leido = rec.read(crudo, 0, crudo.size)
+                if (leido <= 0) {
                     if (++silentReads > 200) {
                         audioFailed = true
                         L.w("rec", "el micrófono no entrega datos: sigo solo con video")
@@ -511,21 +559,23 @@ class Recorder(private val context: Context) {
                     continue
                 }
                 silentReads = 0
-                procesarPcm(pcm, read)
-                lastLevel = computeLevel(pcm, read)
+                val bytes = if (canalesAudio == 2) mezclarAmono(crudo, leido, mono) else leido
+                val pcm = if (canalesAudio == 2) mono else crudo
+                procesarPcm(pcm, bytes)
+                lastLevel = computeLevel(pcm, bytes)
                 // El audio se marca en el MISMO reloj que el video (baseTimeNs). Antes se numeraba
                 // desde su propio cero y el video arranca ~340 ms después, así que el audio salía
                 // 340 ms adelantado y se notaba desincronizado (Jorge, 15/11/2026).
-                if (audioBaseUs < 0) audioBaseUs = baseDelAudio(rec, sampleRate, read / 2)
+                if (audioBaseUs < 0) audioBaseUs = baseDelAudio(rec, sampleRate, bytes / 2)
                 val ptsUs = audioBaseUs + totalSamples * 1_000_000L / sampleRate
-                totalSamples += read / 2
+                totalSamples += bytes / 2
 
                 val inIndex = codec.dequeueInputBuffer(10_000)
                 if (inIndex >= 0) {
                     val inBuf = codec.getInputBuffer(inIndex) ?: continue
                     inBuf.clear()
-                    inBuf.put(pcm, 0, read)
-                    codec.queueInputBuffer(inIndex, 0, read, ptsUs, 0)
+                    inBuf.put(pcm, 0, bytes)
+                    codec.queueInputBuffer(inIndex, 0, bytes, ptsUs, 0)
                 }
 
                 while (true) {
@@ -557,22 +607,24 @@ class Recorder(private val context: Context) {
         val finVaciado = System.nanoTime() + 250_000_000L
         while (vaciadas < 8 && System.nanoTime() < finVaciado) {
             val leido = try {
-                rec.read(pcm, 0, pcm.size)
+                rec.read(crudo, 0, crudo.size)
             } catch (t: Throwable) {
                 -1
             }
             if (leido <= 0) break
-            procesarPcm(pcm, leido)
-            lastLevel = computeLevel(pcm, leido)
-            if (audioBaseUs < 0) audioBaseUs = baseDelAudio(rec, sampleRate, leido / 2)
+            val bytes = if (canalesAudio == 2) mezclarAmono(crudo, leido, mono) else leido
+            val pcm = if (canalesAudio == 2) mono else crudo
+            procesarPcm(pcm, bytes)
+            lastLevel = computeLevel(pcm, bytes)
+            if (audioBaseUs < 0) audioBaseUs = baseDelAudio(rec, sampleRate, bytes / 2)
             val ptsUs = audioBaseUs + totalSamples * 1_000_000L / sampleRate
-            totalSamples += leido / 2
+            totalSamples += bytes / 2
             val inIndex = codec.dequeueInputBuffer(50_000)
             if (inIndex < 0) break
             val inBuf = codec.getInputBuffer(inIndex) ?: break
             inBuf.clear()
-            inBuf.put(pcm, 0, leido)
-            codec.queueInputBuffer(inIndex, 0, leido, ptsUs, 0)
+            inBuf.put(pcm, 0, bytes)
+            codec.queueInputBuffer(inIndex, 0, bytes, ptsUs, 0)
             vaciadas++
         }
         if (vaciadas > 0) L.i("rec", "audio: $vaciadas lectura(s) del micrófono recuperadas al cerrar")

@@ -93,7 +93,7 @@ class Emisor(
     }
 
     /** Ecualizador que se aplica al audio antes de codificar. */
-    val eq = AudioEq(44100)
+    val eq = AudioEq(48000)
 
     /** Volumen lineal de entrada (ganancia). */
     @Volatile
@@ -233,7 +233,7 @@ class Emisor(
             }
             val audio = runCatching {
                 flujo.prepareAudio(
-                    sampleRate = 44100,
+                    sampleRate = 48000,
                     isStereo = false,
                     bitrate = 128 * 1024,
                     echoCanceler = false,

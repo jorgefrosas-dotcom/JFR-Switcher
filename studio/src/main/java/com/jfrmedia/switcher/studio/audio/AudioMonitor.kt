@@ -17,7 +17,7 @@ class AudioMonitor(context: Context) {
 
     companion object {
         private const val TAG = "monitor"
-        private const val SAMPLE_RATE = 44100
+        private const val SAMPLE_RATE = 48000
     }
 
     private val app = context.applicationContext
