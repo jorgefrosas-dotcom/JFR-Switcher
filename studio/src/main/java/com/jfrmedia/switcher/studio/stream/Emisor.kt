@@ -103,6 +103,17 @@ class Emisor(
     @Volatile
     var silencio: Boolean = false
 
+    /**
+     * Entrada elegida en Audio, para que el directo use el mismo micrófono que la grabación.
+     * Se aplica a la fuente del emisor con `setPreferredDevice` al preparar.
+     */
+    @Volatile
+    var entradaDispositivo: android.media.AudioDeviceInfo? = null
+
+    /** true si la entrada elegida es Bluetooth: el SCO exige la fuente VOICE_COMMUNICATION. */
+    @Volatile
+    var entradaBluetooth: Boolean = false
+
     /** Nivel actual del audio (0..1), para el medidor. */
     @Volatile
     var nivel: Float = 0f
@@ -212,6 +223,14 @@ class Emisor(
                 fps = fps,
                 iFrameInterval = 2
             )
+            // La entrada elegida en Audio manda también en el directo: antes el emisor iba fijo a
+            // VOICE_COMMUNICATION y un micrófono USB podía quedar fuera (2/12/2026).
+            val entrada = entradaDispositivo
+            microfono.audioSource = when {
+                entradaBluetooth -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                entrada != null -> MediaRecorder.AudioSource.MIC
+                else -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            }
             val audio = runCatching {
                 flujo.prepareAudio(
                     sampleRate = 44100,
@@ -226,6 +245,21 @@ class Emisor(
                 // y avisarlo, que no transmitir (Jorge, 25/11/2026).
                 L.w(TAG, "audio no disponible: ${t.message}")
                 false
+            }
+            if (audio) {
+                if (entrada != null) {
+                    val aplicada = runCatching { microfono.setPreferredDevice(entrada) }
+                        .getOrDefault(false)
+                    L.i(
+                        TAG,
+                        "micrófono del directo: " +
+                            com.jfrmedia.switcher.studio.audio.AudioRuta.nombreDeDispositivo(entrada) +
+                            " (preferido=$aplicada)"
+                    )
+                } else {
+                    // Se limpia para no quedarse con el USB de una sesión anterior.
+                    runCatching { microfono.setPreferredDevice(null) }
+                }
             }
             if (!video) {
                 L.w(TAG, "no se pudo preparar el codificador (video=$video audio=$audio)")

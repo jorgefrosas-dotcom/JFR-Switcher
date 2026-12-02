@@ -76,11 +76,14 @@ class AudioVivo(context: Context, private val grabador: Recorder) {
         )
         if (minBuf <= 0) return false
         tamBuffer = minBuf.coerceAtLeast(4096) * 2
-        // La misma fuente que usará la grabación (con entrada externa cambia a comunicación).
-        val fuente = if (grabador.entradaExterna) {
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION
-        } else {
-            MediaRecorder.AudioSource.CAMCORDER
+        // La misma fuente y el mismo aparato que usará la grabación (antes solo cambiaba la
+        // fuente y el USB podía quedar fuera).
+        val entrada = grabador.entradaDispositivo
+        val fuente = when {
+            grabador.entradaBluetooth -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            entrada != null -> MediaRecorder.AudioSource.MIC
+            grabador.entradaExterna -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else -> MediaRecorder.AudioSource.CAMCORDER
         }
         val rec = try {
             AudioRecord(
@@ -100,6 +103,15 @@ class AudioVivo(context: Context, private val grabador: Recorder) {
             return false
         }
         return try {
+            if (entrada != null) {
+                val aplicada = runCatching { rec.setPreferredDevice(entrada) }.getOrDefault(false)
+                L.i(
+                    TAG,
+                    "vúmetro con " +
+                        com.jfrmedia.switcher.studio.audio.AudioRuta.nombreDeDispositivo(entrada) +
+                        " (aplicada=$aplicada)"
+                )
+            }
             rec.startRecording()
             record = rec
             corriendo = true
@@ -108,7 +120,7 @@ class AudioVivo(context: Context, private val grabador: Recorder) {
             L.i(
                 TAG,
                 "micrófono abierto para el vúmetro (" +
-                    (if (grabador.entradaExterna) "entrada externa" else "interna") + ")"
+                    (if (grabador.entradaBluetooth) "Bluetooth" else if (grabador.entradaExterna) "entrada externa" else "interna") + ")"
             )
             true
         } catch (t: Throwable) {

@@ -851,6 +851,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (modoTcg) aplicarModoTcg()
         uiHandler.post(medidorUso)
         escucharEmisor()
+        // Micrófono que se conecta o desconecta con la app abierta: se aplica solo (sin sesión).
+        rutaAudio.observarCambios { runOnUiThread { alCambiarMicrofono() } }
         // Si la pantalla se recreó con un envío en curso, se reengancha el compositor a la
         // superficie del emisor en vez de mostrar «Transmitir» con el directo en el aire.
         if (emisor.transmitiendo) {
@@ -989,6 +991,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         detenerConsultasFacebook()
         runCatching { unregisterReceiver(receptorSesion) }
         runCatching { audioVivo.detener() }
+        runCatching { rutaAudio.dejarDeObservar() }
         runCatching { localCam.detener() }
         runCatching { if (recorder.isRecording) { vistaAlAire().endRecordingOutput(); recorder.stop() } }
         runCatching { server.stop() }
@@ -5138,7 +5141,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * instante después de detenerse), se reintenta enseguida en vez de quedarse sin vúmetro.
      */
     private fun ajustarAudioVivo(intento: Int = 0) {
-        val quiere = enPrimerPlano && !sesionEnCurso()
+        // El emisor también toma el micrófono (grabación de respaldo del directo): si el vúmetro
+        // lo abre a la vez, las dos capturas se pelean y una se queda sin audio.
+        val quiere = enPrimerPlano && !sesionEnCurso() && !emisor.grabando
         if (quiere) {
             if (!audioVivo.activo && !audioVivo.arrancar() && intento < 5) {
                 uiHandler.postDelayed({ ajustarAudioVivo(intento + 1) }, 400)
@@ -5146,6 +5151,33 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         } else if (audioVivo.activo) {
             audioVivo.detener()
         }
+    }
+
+    /**
+     * Deja el grabador **y el emisor** con la entrada elegida en Audio. Antes solo se copiaba
+     * `entradaExterna`: el grabador cambiaba de fuente y el directo seguía con el micrófono
+     * interno aunque la pantalla dijera «Micrófono USB» (2/12/2026).
+     */
+    private fun aplicarEntradaDeAudio() {
+        recorder.entradaExterna = rutaAudio.entradaExterna
+        recorder.entradaDispositivo = rutaAudio.dispositivo
+        recorder.entradaBluetooth = rutaAudio.bluetoothSeleccionado
+        emisor.entradaDispositivo = rutaAudio.dispositivo
+        emisor.entradaBluetooth = rutaAudio.bluetoothSeleccionado
+    }
+
+    /**
+     * Reacciona a un micrófono que entra o sale (USB, diadema, Bluetooth). Sin sesión se vuelve a
+     * aplicar la entrada guardada —así el receptor recién enchufado entra solo— y se reabre el
+     * vúmetro con ella. Con sesión en curso no se toca nada.
+     */
+    private fun alCambiarMicrofono() {
+        if (sesionEnCurso() || emisor.grabando) return
+        aplicarAudioGuardado()
+        aplicarEntradaDeAudio()
+        actualizarEntradaAudio()
+        audioVivo.detener()
+        ajustarAudioVivo()
     }
 
     private fun dbAProgreso(progreso: Int): Float = (progreso / 100f) * 24f - 12f
@@ -5166,7 +5198,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 ?: entradas.firstOrNull()
             if (elegida != null) {
                 rutaAudio.seleccionar(elegida.id, elegida.tipo)
-                recorder.entradaExterna = rutaAudio.entradaExterna
+                aplicarEntradaDeAudio()
                 entradaAudioNombre = elegida.nombre
                 L.i("audio", "entrada al arrancar: ${elegida.nombre}")
             }
@@ -5549,6 +5581,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         val (ancho, alto) = tamanoGrabacion(ladoCorto)
         val kbps = if (bitrateAuto) bitrateEmisionAuto(ladoCorto) else streamBitrateKbps
         emisor.volteoVertical = prefs.getBoolean("stream_flip", false)
+        // La entrada pudo cambiar desde que se abrió el cuadro de Audio.
+        aplicarEntradaDeAudio()
         val superficie = emisor.preparar(ancho, alto, kbps, 30, lienzoVertical)
         if (superficie == null) {
             toast("No se pudo preparar la transmisión")
@@ -6058,7 +6092,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             val elegida = grupo.findViewById<RadioButton>(id)?.tag as? AudioRuta.Entrada
             if (elegida != null) {
                 rutaAudio.seleccionar(elegida.id, elegida.tipo)
-                recorder.entradaExterna = rutaAudio.entradaExterna
+                aplicarEntradaDeAudio()
                 entradaAudioNombre = elegida.nombre
                 actualizarEntradaAudio()
                 prefs.edit()

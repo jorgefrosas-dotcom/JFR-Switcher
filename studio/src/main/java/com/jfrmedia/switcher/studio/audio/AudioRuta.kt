@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -36,6 +37,15 @@ class AudioRuta(context: Context) {
 
     /** true si la última selección NO es el micrófono interno (USB, diadema o Bluetooth). */
     var entradaExterna: Boolean = false
+        private set
+
+    /**
+     * Dispositivo de entrada real elegido, para forzarlo en el `AudioRecord` con
+     * `setPreferredDevice`. Es la única forma fiable de que la captura venga de ese micrófono:
+     * `setCommunicationDevice` solo sirve para el audio de llamada y rechaza los puertos de
+     * entrada («invalid portID», visto el 2/12/2026 con el CM28).
+     */
+    var dispositivo: AudioDeviceInfo? = null
         private set
 
     private var receptorSco: BroadcastReceiver? = null
@@ -103,9 +113,15 @@ class AudioRuta(context: Context) {
     /**
      * Enruta la captura al dispositivo [id]. Con -1 se deja el que elija el sistema.
      * Devuelve true si se aplicó.
+     *
+     * Aquí **no** se usa `setCommunicationDevice`: esa función elige el dispositivo del audio de
+     * llamada (salida) y rechaza los puertos de entrada con «invalid portID». La entrada se fuerza
+     * en el `AudioRecord` con `setPreferredDevice` desde [com.jfrmedia.switcher.studio.rec.Recorder]
+     * y [AudioVivo], que leen [dispositivo].
      */
     fun seleccionar(id: Int, tipo: Int): Boolean {
         return try {
+            dispositivo = null
             entradaExterna = tipo != AudioDeviceInfo.TYPE_BUILTIN_MIC
             if (esBluetooth(tipo)) {
                 prepararBluetooth()
@@ -114,27 +130,68 @@ class AudioRuta(context: Context) {
             }
             liberarBluetooth()
             if (id < 0) {
-                if (Build.VERSION.SDK_INT >= 31) manager.clearCommunicationDevice()
                 manager.mode = AudioManager.MODE_NORMAL
+                entradaExterna = false
                 L.i("audio", "entrada de audio: la que elija el sistema")
                 return true
             }
-            if (Build.VERSION.SDK_INT >= 31) {
-                val dispositivo = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                    .firstOrNull { it.id == id }
-                if (dispositivo == null) {
-                    L.w("audio", "la entrada $id ya no está disponible")
-                    return false
-                }
-                manager.setCommunicationDevice(dispositivo)
-                manager.mode = AudioManager.MODE_NORMAL
+            val elegido = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                .firstOrNull { it.id == id }
+            if (elegido == null) {
+                L.w("audio", "la entrada $id ya no está disponible")
+                return false
             }
-            L.i("audio", "entrada de audio cambiada (id=$id tipo=$tipo)")
+            dispositivo = elegido
+            entradaExterna = elegido.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
+            manager.mode = AudioManager.MODE_NORMAL
+            L.i(
+                "audio",
+                "entrada de audio: ${nombreDeDispositivo(elegido)} " +
+                    "(id=$id tipo=${elegido.type})"
+            )
             true
         } catch (t: Throwable) {
             L.w("audio", "no se pudo cambiar la entrada: ${t.message}")
             false
         }
+    }
+
+    // ------------------------------------------------------- micrófonos que entran y salen
+
+    private var observador: AudioDeviceCallback? = null
+
+    /**
+     * Avisa cuando se conecta o se desconecta un micrófono (USB, diadema, Bluetooth).
+     * Sirve para que la app cambie sola al receptor recién enchufado en vez de quedarse con el
+     * micrófono interno hasta reiniciarla.
+     */
+    fun observarCambios(alCambiar: () -> Unit) {
+        if (observador != null) return
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
+                L.i(
+                    "audio",
+                    "micrófono conectado: " + addedDevices.joinToString { nombreDeDispositivo(it) }
+                )
+                alCambiar()
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
+                L.i(
+                    "audio",
+                    "micrófono desconectado: " + removedDevices.joinToString { nombreDeDispositivo(it) }
+                )
+                alCambiar()
+            }
+        }
+        runCatching { manager.registerAudioDeviceCallback(cb, null) }
+            .onFailure { L.w("audio", "no se pudo vigilar la entrada de audio: ${it.message}") }
+        observador = cb
+    }
+
+    fun dejarDeObservar() {
+        observador?.let { runCatching { manager.unregisterAudioDeviceCallback(it) } }
+        observador = null
     }
 
     // --------------------------------------------------------------- Bluetooth

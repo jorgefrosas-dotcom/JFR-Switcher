@@ -75,6 +75,18 @@ class Recorder(private val context: Context) {
     @Volatile
     var entradaExterna: Boolean = false
 
+    /**
+     * Dispositivo de entrada elegido en Audio (USB, diadema…). Se fuerza en el `AudioRecord` con
+     * `setPreferredDevice`: sin eso Android puede entregar el micrófono interno aunque la pantalla
+     * diga otra cosa (pasó con el CM28 el 2/12/2026).
+     */
+    @Volatile
+    var entradaDispositivo: android.media.AudioDeviceInfo? = null
+
+    /** true cuando la entrada elegida es Bluetooth: necesita SCO y la fuente VOICE_COMMUNICATION. */
+    @Volatile
+    var entradaBluetooth: Boolean = false
+
     /** Ecualizador de entrada que se aplica antes de codificar. */
     @Volatile
     var eqEntrada: com.jfrmedia.switcher.studio.audio.AudioEq? = null
@@ -346,19 +358,30 @@ class Recorder(private val context: Context) {
             if (minBuf <= 0) return false
             audioBufferSize = minBuf.coerceAtLeast(4096) * 2
             // Con Bluetooth el enlace SCO tarda en subir: se le da un margen antes de abrir.
-            if (entradaExterna) {
+            if (entradaBluetooth) {
                 try {
                     Thread.sleep(450)
                 } catch (ie: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
             }
-            val fuente = if (entradaExterna) {
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
-            } else {
-                MediaRecorder.AudioSource.CAMCORDER
+            val entrada = entradaDispositivo
+            // Con un dispositivo externo se captura con MIC y se fuerza ese aparato: es audio
+            // limpio, sin el procesamiento de llamada de VOICE_COMMUNICATION. Bluetooth sí
+            // necesita VOICE_COMMUNICATION para que el SCO entregue el micrófono.
+            val fuente = when {
+                entradaBluetooth -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                entrada != null -> MediaRecorder.AudioSource.MIC
+                else -> MediaRecorder.AudioSource.CAMCORDER
             }
-            L.i("rec", "fuente de audio: ${if (entradaExterna) "VOICE_COMMUNICATION (entrada externa)" else "CAMCORDER (interna)"}")
+            L.i(
+                "rec",
+                "fuente de audio: " + when {
+                    entradaBluetooth -> "VOICE_COMMUNICATION (Bluetooth)"
+                    entrada != null -> "MIC (entrada externa)"
+                    else -> "CAMCORDER (interna)"
+                }
+            )
             val rec = AudioRecord(
                 fuente,
                 sampleRate,
@@ -371,6 +394,15 @@ class Recorder(private val context: Context) {
                 return false
             }
             audioRecord = rec
+            if (entrada != null) {
+                val aplicada = runCatching { rec.setPreferredDevice(entrada) }.getOrDefault(false)
+                L.i(
+                    "rec",
+                    "entrada preferida: " +
+                        com.jfrmedia.switcher.studio.audio.AudioRuta.nombreDeDispositivo(entrada) +
+                        " (aplicada=$aplicada)"
+                )
+            }
 
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
