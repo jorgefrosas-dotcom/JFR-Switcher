@@ -538,7 +538,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // Los dos van en la misma escala: 100 % = todos los núcleos a tope. Si la tablet no deja
             // leer /proc/stat, el TAB se omite en vez de dejar un «—» que no dice nada.
             val detalle = when {
-                // Modo Pokémon en 9:16: la columna del programa se ajusta al ancho del monitor, así que
+                // Modo Pokémon en el **celular**: la barra del programa es ancha, pero sin la subida
+                // para que entre completa en una línea (Jorge, 27/11/2026).
+                modoTcg && esPantallaCelular() -> String.format(
+                    Locale.US, "CPU %d%% · RAM %d%% · %s", cpu, ramPct, tempTexto
+                )
+                // Modo Pokémon en 9:16 de tablet: la columna del programa se ajusta al ancho del monitor, así que
                 // la cabecera es angosta. Se abrevia la subida («0Mbps») y el detalle se muestra en la
                 // tira de arriba, que tiene espacio de sobra.
                 modoTcg && tcgVertical -> String.format(
@@ -560,6 +565,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 // Cabecera estrecha (9:16): solo el nombre del visor (la resolución va al otro
                 // extremo) para que quepa en una línea.
                 if (redFloja) "⚠ PROGRAMA" else "PROGRAMA"
+            } else if (modoTcg && esPantallaCelular()) {
+                // Celular: la barra del programa muestra **solo los indicadores** para que el
+                // CPU, la RAM y la temperatura entren completos en un teléfono (Jorge, 27/11/2026).
+                val aviso = if (redFloja) "⚠ " else ""
+                "$aviso$detalle"
             } else {
                 val aviso = if (redFloja) "⚠ " else ""
                 "${aviso}PROGRAMA · $detalle"
@@ -595,9 +605,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private fun cabeceraEstrecha(): Boolean = when {
         modoStudio -> studioVertical
-        // En el Modo Pokémon vertical la cabecera se ajusta al ancho del monitor (angosto): solo cabe
-        // «PROGRAMA», y el CPU/RAM/temperatura bajan a la tira de arriba.
-        modoTcg -> tcgVertical
+        // En el Modo Pokémon vertical de **tablet** la cabecera se ajusta al ancho del monitor
+        // (angosto): solo cabe «PROGRAMA» y el CPU/RAM/temperatura bajan a la tira de arriba. En el
+        // **celular** hay ancho de sobra y Jorge quiere ver CPU, RAM, subida y temperatura ahí
+        // (Jorge, 27/11/2026).
+        modoTcg -> tcgVertical && !esPantallaCelular()
         else -> vertical
     }
 
@@ -744,9 +756,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
         } else if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_MODO_TCG, false)) {
             // Modo Pokémon: la pantalla va en el formato elegido (9:16 vertical para TikTok o 16:9).
-            requestedOrientation = if (
-                getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_TCG_VERTICAL, false)
-            ) {
+            // En un **celular**, si todavía no se eligió nunca, arranca de pie: es donde se usa el
+            // vertical y así no aparece el acomodo de tablet en horizontal (Jorge, 27/11/2026).
+            val prefsTcg = getSharedPreferences(PREFS, MODE_PRIVATE)
+            val verticalTcg = if (prefsTcg.contains(CLAVE_TCG_VERTICAL)) {
+                prefsTcg.getBoolean(CLAVE_TCG_VERTICAL, false)
+            } else {
+                esPantallaCelular()
+            }
+            requestedOrientation = if (verticalTcg) {
                 android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } else {
                 android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -772,7 +790,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         modoTcg = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_MODO_TCG, false)
         if (modoTcg) {
             vertical = false
-            tcgVertical = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_TCG_VERTICAL, false)
+            val prefsTcg = getSharedPreferences(PREFS, MODE_PRIVATE)
+            tcgVertical = if (prefsTcg.contains(CLAVE_TCG_VERTICAL)) {
+                prefsTcg.getBoolean(CLAVE_TCG_VERTICAL, false)
+            } else {
+                esPantallaCelular()
+            }
             estadoTcg = leerEstadoTcg()
             b.canvas.scene.maxCams = 4
         }
@@ -2304,6 +2327,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Ajusta el diseño para celular: más visor, controles pequeños y ajustes en ventana. */
     private fun aplicarModoCelular() {
         if (!esPantallaCelular()) return
+        // El Modo Pokémon tiene su propio diseño de celular (programa arriba y pestañas abajo):
+        // este acomodo es del modo de siempre y aquí desarmaría el modo.
+        if (modoTcg) return
         // Con el lienzo 9:16 el teléfono se pone en vertical y el acomodo es otro.
         if (vertical) {
             aplicarModoCelularVertical()
@@ -3409,6 +3435,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     private fun buildSourcesGrid() {
         val grid = b.llGrid
+        filasCamarasTcg.clear()
         grid.removeAllViews()
         // Las tarjetas viejas hay que soltarlas: si no, sus visores siguen enganchados a la pista
         // y se quedan recibiendo cuadros en una superficie ya muerta.
@@ -3421,12 +3448,19 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // 7 fuentes: 6 cámaras remotas + la cámara del equipo (que rota entre frontal y trasera).
         // En Modo Pokémon TCG son 4 fuentes fijas: Jugador 1, Jugador 2, Mesa y Ambiente.
         val total = if (modoTcg) 4 else if (vertical && !modoStudio && !esPantallaCelular()) 6 else 7
-        // Modo Pokémon TCG: los dos jugadores arriba (verticales, media columna cada uno), la **mesa
-        // a todo lo ancho** en la segunda fila y **el ambiente debajo** en la tercera, las dos
-        // horizontales como estaban antes (Jorge, 23/11/2026). Los demás modos siguen con la parrilla
-        // pareja de siempre.
+        // Modo Pokémon TCG en **tablet**: los dos jugadores arriba (verticales), la **mesa a todo lo
+        // ancho** y **el ambiente debajo**. En **celular** van las cuatro en una parrilla de 2×2 para
+        // que se vean completas sin bajar (Jorge, 27/11/2026).
         val plan: List<List<Int>> = if (modoTcg) {
-            listOf(listOf(0, 1), listOf(2), listOf(3))
+            // Acostado hay ancho de sobra: las cuatro en una sola fila. De pie, 2×2 con los jugadores
+            // verticales arriba (Jorge, 27/11/2026).
+            if (esPantallaCelular()) {
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    listOf(listOf(0, 1, 2, 3))
+                } else {
+                    listOf(listOf(0, 1), listOf(2, 3))
+                }
+            } else listOf(listOf(0, 1), listOf(2), listOf(3))
         } else {
             (0 until (total + cols - 1) / cols).map { fila ->
                 (0 until cols).map { col -> fila * cols + col }
@@ -3434,6 +3468,37 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         // En celular las pestañas necesitan saber dónde terminan las cámaras y empiezan los grupos.
         filasCamaras = plan.size
+
+        /** Crea y configura una tarjeta de fuente, sin colocarla. */
+        fun crearTarjeta(index: Int): SourceTileView {
+            val tile = SourceTileView(this)
+            // Las tarjetas siguen la forma del lienzo (en Modo Studio vertical van a 3:4).
+            // En Modo Pokémon TCG cada tarjeta tiene la forma de su cámara en el programa: los
+            // jugadores verticales (3:4) y la mesa y el ambiente horizontales (16:9).
+            tile.modoAspecto(
+                if (!modoTcg) aspectoFuente
+                else if (index <= 1) 3f / 4f
+                else 16f / 9f
+            )
+            // Con 6 cámaras en una fila hacen falta letras más chicas; en el celular vertical las
+            // tarjetas son angostas y también. En Modo Pokémon TCG los jugadores van a media columna,
+            // así que las letras también se achican: si no, «Sin conectar» y «Jugador 1» salen
+            // cortados (23/11/2026).
+            tile.modoCompacto(modoTcg || (modoStudio && studioVertical) || (esPantallaCelular() && vertical))
+            // En Modo Pokémon las tarjetas son anchas (dos columnas): se queda el rótulo normal con
+            // «Sin conectar» y no el ultra compacto (Jorge, 27/11/2026).
+            if (esPantallaCelular() && vertical && !modoTcg) tile.modoMuyCompacto()
+            if (index == LocalCam.SLOT) {
+                tile.setup(index) { onTileTap(LocalCam.SLOT) }
+                tile.setEstadoLocal(localCam.encendida, nombreCamaraTablet())
+            } else if (esPantallaCelular() && index == LocalCam.SLOT_FRONT) {
+                tile.setup(index) { onTileTap(LocalCam.SLOT_FRONT) }
+                tile.setEstadoLocal(localCam2.encendida, "Frente")
+            } else {
+                tile.setup(index) { onTileTap(index) }
+            }
+            return tile
+        }
 
         for (celdas in plan) {
             val filaView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -3444,37 +3509,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             )
+            // Las filas de cámaras del celular se guardan para ajustarles el ancho con el alto real.
+            if (modoTcg && esPantallaCelular() && celdas.isNotEmpty() && celdas.all { it < total }) {
+                filasCamarasTcg.add(filaView)
+            }
             for (index in celdas) {
                 if (index >= total) {
                     filaView.addView(Space(this), celdaParams())
                     continue
                 }
-                val tile = SourceTileView(this)
-                // Las tarjetas siguen la forma del lienzo (en Modo Studio vertical van a 3:4).
-                // En Modo Pokémon TCG cada tarjeta tiene la forma de su cámara en el programa: los
-                // jugadores verticales (3:4) y la mesa y el ambiente horizontales (16:9).
-                tile.modoAspecto(
-                    if (!modoTcg) aspectoFuente
-                    else if (index <= 1) 3f / 4f
-                    else 16f / 9f
-                )
-                // Con 6 cámaras en una fila hacen falta letras más chicas; en el celular vertical
-                // las tarjetas son angostas y también (Jorge, 29/10: «sí caben si son más chicos»).
-                // En Modo Pokémon TCG los jugadores van a media columna, así que las letras también se
-                // achican: si no, «Sin conectar» y «Jugador 1» salen cortados (23/11/2026).
-                tile.modoCompacto(
-                    modoTcg || (modoStudio && studioVertical) || (esPantallaCelular() && vertical)
-                )
-                if (esPantallaCelular() && vertical) tile.modoMuyCompacto()
-                if (index == LocalCam.SLOT) {
-                    tile.setup(index) { onTileTap(LocalCam.SLOT) }
-                    tile.setEstadoLocal(localCam.encendida, nombreCamaraTablet())
-                } else if (esPantallaCelular() && index == LocalCam.SLOT_FRONT) {
-                    tile.setup(index) { onTileTap(LocalCam.SLOT_FRONT) }
-                    tile.setEstadoLocal(localCam2.encendida, "Frente")
-                } else {
-                    tile.setup(index) { onTileTap(index) }
-                }
+                val tile = crearTarjeta(index)
                 filaView.addView(tile, celdaParams())
                 tiles.add(tile)
             }
@@ -7931,6 +7975,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         hub.all().forEach { session ->
             val calidad = calidadDeSesion(session)
             session.preset = calidad
+            // Queda en el registro qué calidad se le pidió a cada cámara: así se comprueba de un
+            // vistazo el interruptor de la mesa (slot 2 a 1080p aunque el resto vaya en 720p).
+            L.i(
+                "calidad",
+                "slot ${session.slot} → ${calidad.width}x${calidad.height}@${calidad.fps} " +
+                    "(${calidad.kbps} kbps)" +
+                    if (modoTcg && session.slot == SLOT_MESA_TCG) " · mesa del Modo Pokémon" else ""
+            )
             session.sendCmd(
                 Msg.builder(Proto.CMD)
                     .put(Proto.K_ACTION, Proto.A_QUALITY)
@@ -8393,6 +8445,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private fun tickCronometroTcg() {
         // El panel muestra el tiempo siempre (aunque esté en pausa).
         panelTcg?.cronometro(cronoTextoActual(), cronoAndando)
+        // Y el de la pestaña Partida del celular, que es otro texto.
+        cronoCompactoTcg?.text = cronoTextoActual()
         if (!cronoAndando) return
         if (cronoTranscurridoMs() >= cronoMaximoMs) {
             // Se llegó al tope de 45 minutos: se detiene y se queda el tiempo congelado.
@@ -8948,6 +9002,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // El formato ya se ve en el chip de la barra de arriba: aquí se quita para que la info
         // del sistema (CPU, RAM, Mbps y temperatura) quepa completa.
         b.txtCanvasInfo.visibility = View.GONE
+        // La barra del programa con CPU/RAM/temperatura va en **una sola línea**: en un teléfono
+        // angosto (el POCO mide 375 dp de ancho) el texto se partía en dos renglones.
+        b.txtEtiquetaPrograma.textSize = 9.5f
+        b.txtEtiquetaPrograma.maxLines = 1
+        b.txtEtiquetaPrograma.ellipsize = android.text.TextUtils.TruncateAt.END
         filaSesion.addView(b.liveDot)
         filaSesion.addView(b.txtLive)
         filaSesion.addView(b.txtTimer)
@@ -10451,11 +10510,69 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 if (arrancar) alternarCronometroTcg() else reiniciarCronometroTcg()
             }
         }, { mazoId -> com.jfrmedia.switcher.studio.tcg.Mazos.iconos(this, mazoId) },
-            enColumna = tcgVertical
+            // En el celular las tarjetas van siempre una debajo de otra: la columna de pestañas es
+            // angosta y lado a lado no caben (Jorge, 27/11/2026).
+            enColumna = tcgVertical || esPantallaCelular()
         )
         panel.refrescar(estadoTcg)
         panelTcg = panel
-        // Las dos tarjetas de jugador van debajo del monitor en los dos formatos.
+        if (esPantallaCelular()) {
+            // Celular: cada cosa en su pestaña (Jugadores · Partida · Cámaras · Stream).
+            cajasPestanaTcg.getOrNull(0)?.addView(
+                panel.vista,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+            // Los comentarios y espectadores van **fijos a la derecha del programa**.
+            cajaStreamTcg?.addView(
+                panel.vistaHerramientas,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            // Bloque de botones de la partida + el cronómetro, en la pestaña Partida.
+            val acciones = contenedorAccionesTcg ?: LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }.also { contenedorAccionesTcg = it }
+            cajasPestanaTcg.getOrNull(1)?.let { caja ->
+                caja.addView(filaCronometroCompacta())
+                // Con peso: las tres filas de botones se reparten todo el alto de la pestaña y no
+                // queda un hueco muerto abajo (Jorge, 27/11/2026).
+                caja.addView(
+                    acciones,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        0,
+                        1f
+                    )
+                )
+            }
+            // Las 4 tarjetas de cámara viven en la pestaña Cámaras.
+            (b.scrollFuentes.parent as? ViewGroup)?.removeView(b.scrollFuentes)
+            cajasPestanaTcg.getOrNull(2)?.addView(
+                b.scrollFuentes,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+            b.slotControles.removeAllViews()
+            b.slotControles.visibility = View.GONE
+            // La parrilla se rehace para que los botones caigan en el bloque de la pestaña Partida.
+            runCatching { buildSourcesGrid() }
+            // Los botones de la pestaña Partida se reparten el alto disponible.
+            estirarBotonesTcg()
+            // Y el ancho de las dos columnas de cámaras se calcula con el alto real.
+            b.cuerpo.postDelayed({ runCatching { ajustarColumnasCamarasTcg() } }, 300)
+            ocultarSeccionesTcg()
+            L.i("tcg", "panel repartido en las pestañas del celular")
+            iniciarConsultasFacebook()
+            return
+        }
+        // Las dos tarjetas de jugador van debajo del monitor en los dos formatos de tablet.
         b.slotControles.addView(panel.vista, 0)
         if (tcgVertical) {
             // Bloque fijo con los botones de la partida, entre las cámaras y los comentarios.
@@ -10922,14 +11039,565 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             .show()
     }
 
+    // =============================================== Modo Pokémon en CELULAR (pestañas)
+    //
+    // En un teléfono el diseño de tablet no entra: el monitor 9:16 a todo lo ancho ya se lleva el
+    // 80 % del alto y las tarjetas de jugador se desbordaban sobre el programa. Aquí el **programa va
+    // arriba, siempre visible y sin que nada lo tape**, y lo demás baja a una tira de pestañas:
+    // Jugadores · Partida · Cámaras · Stream (Jorge, 27/11/2026).
+    //
+    // Cada pestaña tiene su propio scroll y los datos viven en el mismo sitio de siempre: las
+    // tarjetas son las de [PanelTcg], los 6 botones los de [buildSourcesGrid] y los comentarios la
+    // columna de [PanelTcg.vistaHerramientas]. Solo cambia **dónde se cuelgan**.
+
+    /** Tira de botones de las pestañas (celular). */
+    private var tiraPestanasTcg: LinearLayout? = null
+
+    /** Contenedor de la pestaña activa (celular). */
+    private var cajaPestanasTcg: LinearLayout? = null
+
+    /** Fila que reparte programa y pestañas: en columna de pie, en fila acostado. */
+    private var filaCuerpoTcg: LinearLayout? = null
+
+    /** Columna con la tira y la pestaña activa. */
+    private var columnaPestanasTcg: LinearLayout? = null
+
+    /** Comentarios y espectadores: **fijo a la derecha del programa**, no en una pestaña. */
+    private var cajaStreamTcg: LinearLayout? = null
+
+    /** Filas de la parrilla de cámaras del celular (para ajustarles el ancho). */
+    private val filasCamarasTcg = ArrayList<LinearLayout>()
+
+    /** Envoltorios con su scroll, uno por pestaña: se muestra el activo y se esconden los demás. */
+    private val envoltoriosPestanaTcg = ArrayList<View>()
+
+    /** Cajas de contenido: 0 jugadores · 1 partida · 2 cámaras · 3 stream. */
+    private val cajasPestanaTcg = ArrayList<LinearLayout>()
+
+    /** Chips de la tira, para marcar cuál está activa. */
+    private val chipsPestanaTcg = ArrayList<TextView>()
+
+    private var pestanaTcg = 0
+
+    /** Cronómetro de la pestaña Partida (en celular el panel de comentarios queda en otra pestaña). */
+    private var cronoCompactoTcg: TextView? = null
+
+    /** Nombres de las pestañas, en orden. El stream NO está aquí: va fijo al lado del programa. */
+    private val NOMBRES_PESTANAS_TCG = arrayOf("Jugadores", "Partida", "Cámaras")
+
+    /**
+     * Arma la tira de pestañas y las cuatro cajas, y las cuelga debajo del programa.
+     *
+     * Se llama **antes** de [montarPanelTcg]: esa función es la que reparte las tarjetas, los botones,
+     * la parrilla y los comentarios en cada caja.
+     */
+    private fun montarPestanasTcg() {
+        quitarPestanasTcg()
+        val tira = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(4.dp, 4.dp, 4.dp, 4.dp)
+        }
+        val contenedor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        NOMBRES_PESTANAS_TCG.forEachIndexed { i, nombre ->
+            val chip = TextView(this).apply {
+                text = nombre
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(2.dp, 8.dp, 2.dp, 8.dp)
+                setOnClickListener { mostrarPestanaTcg(i) }
+            }
+            tira.addView(
+                chip,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = if (i == 0) 0 else 3.dp
+                }
+            )
+            chipsPestanaTcg.add(chip)
+
+            val caja = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(4.dp, 2.dp, 4.dp, 4.dp)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            val scroll = ScrollView(this).apply {
+                isFillViewport = true
+                overScrollMode = View.OVER_SCROLL_NEVER
+                addView(caja)
+                visibility = if (i == 0) View.VISIBLE else View.GONE
+            }
+            contenedor.addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+            envoltoriosPestanaTcg.add(scroll)
+            cajasPestanaTcg.add(caja)
+        }
+        tiraPestanasTcg = tira
+        cajaPestanasTcg = contenedor
+        // La columna del stream (comentarios y espectadores) se arma aquí y se coloca al lado del
+        // programa: queda **fija**, siempre a la vista (Jorge, 27/11/2026).
+        cajaStreamTcg = cajaStreamTcg ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        pestanaTcg = 0
+        mostrarPestanaTcg(0)
+    }
+
+    /**
+     * Coloca programa, stream y pestañas en la pantalla del celular.
+     *
+     * Arriba: el **programa a la izquierda** (un poco más chico) y los **comentarios del stream fijos a
+     * la derecha**. Debajo: la tira de pestañas y la pestaña activa, que se lleva el resto del alto
+     * (Jorge, 27/11/2026).
+     */
+    private fun colocarCuerpoYPestanasTcg() {
+        val tira = tiraPestanasTcg ?: return
+        val contenedor = cajaPestanasTcg ?: return
+        val stream = cajaStreamTcg ?: return
+        val dePie = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+
+        // 1) Fila de arriba: programa + stream.
+        (b.cuerpo.parent as? ViewGroup)?.removeView(b.cuerpo)
+        (stream.parent as? ViewGroup)?.removeView(stream)
+        val fila = filaCuerpoTcg ?: LinearLayout(this).also { filaCuerpoTcg = it }
+        fila.removeAllViews()
+        fila.orientation = LinearLayout.HORIZONTAL
+        b.cuerpo.layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.62f else 0.58f
+        )
+        stream.layoutParams = LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, if (dePie) 0.38f else 0.42f
+        )
+        fila.addView(b.cuerpo)
+        fila.addView(stream)
+
+        // 2) Columna de pestañas: la tira y el contenido.
+        (tira.parent as? ViewGroup)?.removeView(tira)
+        (contenedor.parent as? ViewGroup)?.removeView(contenedor)
+        val columna = columnaPestanasTcg ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }.also { columnaPestanasTcg = it }
+        columna.removeAllViews()
+        columna.addView(
+            tira,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        columna.addView(
+            contenedor,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        // 3) En la pantalla:
+        //    - **de pie**: barra · (programa + stream) · pestañas, repartido por alto.
+        //    - **acostado**: en una sola fila de tres columnas, programa · stream · pestañas, así el
+        //      programa usa toda la altura y las tarjetas quedan al costado, como en la tablet
+        //      (Jorge, 27/11/2026).
+        if (dePie) {
+            b.contenido.addView(
+                fila,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.53f)
+            )
+            b.contenido.addView(
+                columna,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.47f)
+            )
+        } else {
+            (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 0.62f
+                b.cuerpo.layoutParams = it
+            }
+            (stream.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 0.23f
+                it.marginStart = 6.dp
+                stream.layoutParams = it
+            }
+            fila.addView(
+                columna,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.37f).apply {
+                    marginStart = 6.dp
+                }
+            )
+            b.contenido.addView(
+                fila,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            )
+        }
+    }
+
+    /** Quita la tira y las cajas del celular (al salir del modo o al pasar a tablet). */
+    private fun quitarPestanasTcg() {
+        filaCuerpoTcg?.let { fila ->
+            (b.cuerpo.parent as? ViewGroup)?.let { padre ->
+                if (padre === fila) {
+                    fila.removeView(b.cuerpo)
+                    (padre.parent as? ViewGroup)?.removeView(fila)
+                }
+            }
+            (fila.parent as? ViewGroup)?.removeView(fila)
+        }
+        tiraPestanasTcg?.let { tira -> (tira.parent as? ViewGroup)?.removeView(tira) }
+        cajaPestanasTcg?.let { caja ->
+            (caja.parent as? ViewGroup)?.removeView(caja)
+            envoltoriosPestanaTcg.forEach { v -> (v.parent as? ViewGroup)?.removeView(v) }
+            cajasPestanaTcg.forEach { c -> c.removeAllViews() }
+        }
+        columnaPestanasTcg?.let { col -> (col.parent as? ViewGroup)?.removeView(col) }
+        tiraPestanasTcg = null
+        cajaPestanasTcg = null
+        filaCuerpoTcg = null
+        columnaPestanasTcg = null
+        cajaStreamTcg?.let { col ->
+            (col.parent as? ViewGroup)?.removeView(col)
+            col.removeAllViews()
+        }
+        cajaStreamTcg = null
+        envoltoriosPestanaTcg.clear()
+        cajasPestanaTcg.clear()
+        chipsPestanaTcg.clear()
+        cronoCompactoTcg = null
+    }
+
+    /** Muestra la pestaña [i] y marca su chip. */
+    private fun mostrarPestanaTcg(i: Int) {
+        pestanaTcg = i.coerceIn(0, envoltoriosPestanaTcg.size - 1)
+        envoltoriosPestanaTcg.forEachIndexed { indice, envoltorio ->
+            envoltorio.visibility = if (indice == pestanaTcg) View.VISIBLE else View.GONE
+        }
+        chipsPestanaTcg.forEachIndexed { indice, chip ->
+            val activa = indice == pestanaTcg
+            chip.setBackgroundResource(if (activa) R.drawable.bg_pill_accent else R.drawable.bg_chip)
+            chip.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (activa) R.color.bg_root else R.color.text_secondary
+                )
+            )
+        }
+        // Al abrir la pestaña de cámaras se recalcula el ancho de sus dos columnas con el alto real.
+        if (pestanaTcg == 1) runCatching { estirarBotonesTcg() }
+        if (pestanaTcg == 2) {
+            cajasPestanaTcg.getOrNull(2)?.post { runCatching { ajustarColumnasCamarasTcg() } }
+        }
+    }
+
+    /**
+     * Reparte el alto de la pestaña **Partida** entre las tres filas de botones: así no queda un
+     * hueco muerto abajo y los botones se tocan más fácil con el dedo (Jorge, 27/11/2026).
+     */
+    private fun estirarBotonesTcg() {
+        val cont = contenedorAccionesTcg ?: return
+        for (i in 0 until cont.childCount) {
+            val fila = cont.getChildAt(i)
+            (fila.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.height = 0
+                it.weight = 1f
+                it.topMargin = if (i == 0) 0 else 6.dp
+                fila.layoutParams = it
+            }
+            if (fila is LinearLayout) {
+                for (b in 0 until fila.childCount) {
+                    val boton = fila.getChildAt(b)
+                    (boton.layoutParams as? LinearLayout.LayoutParams)?.let {
+                        it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                        boton.layoutParams = it
+                    }
+                }
+                fila.gravity = Gravity.CENTER_VERTICAL
+            }
+        }
+    }
+
+    /**
+     * Ajusta el ancho de las dos columnas de cámaras del celular para que los cuatro cuadros entren
+     * **sin bajar**: el ancho sale del alto disponible y de la forma de cada cámara (3:4 los
+     * jugadores, 16:9 la mesa y el ambiente). Jorge, 27/11/2026.
+     */
+    private fun ajustarColumnasCamarasTcg() {
+        val grid = b.llGrid
+        val caja = cajasPestanaTcg.getOrNull(2) ?: return
+        val alto = caja.height
+        val anchoTotal = caja.width - caja.paddingStart - caja.paddingEnd
+        if (alto <= 0 || anchoTotal <= 0 || filasCamarasTcg.isEmpty()) return
+        // Cada fila se dimensiona con su propio alto y con el ancho de la pantalla; el que mande.
+        // De pie son dos filas (jugadores arriba, mesa y ambiente abajo); acostado, una sola con las
+        // cuatro. Así entran completas sin bajar (Jorge, 27/11/2026).
+        val etiqueta = 48.dp
+        val aire = 6.dp
+        val filas = filasCamarasTcg.size
+        // Un **mismo ancho** para todas las filas (así las columnas quedan alineadas) y el alto
+        // repartido entre ellas según la forma de cada una: los jugadores son 3:4 (alto = ancho·4/3)
+        // y la mesa y el ambiente 16:9 (alto = ancho·9/16).
+        var sumaProporciones = 0f
+        filasCamarasTcg.forEachIndexed { r, _ ->
+            sumaProporciones += if (r == 0) 4f / 3f else 9f / 16f
+        }
+        val altoUtil = (alto - filas * etiqueta - (filas - 1) * aire).coerceAtLeast(120)
+        val porAlto = (altoUtil / sumaProporciones).toInt()
+        val maxN = filasCamarasTcg.maxOf { it.childCount }.coerceAtLeast(1)
+        val porAncho = ((anchoTotal - aire * (maxN - 1)) / maxN)
+        val ancho = minOf(porAlto, porAncho).coerceAtLeast(80)
+        L.i("tcg", "celular cámaras: tarjetas de ${ancho}px · $filas fila(s) · hasta $maxN por fila (alto $alto)")
+        filasCamarasTcg.forEach { fila ->
+            for (c in 0 until fila.childCount) {
+                val vista = fila.getChildAt(c)
+                (vista.layoutParams as? LinearLayout.LayoutParams)?.let {
+                    it.width = ancho
+                    it.weight = 0f
+                    it.marginStart = if (c == 0) 0 else aire
+                    vista.layoutParams = it
+                }
+            }
+            fila.gravity = Gravity.CENTER_HORIZONTAL
+        }
+    }
+
+    /**
+     * Acomodo del Modo Pokémon en **celular**: el programa ocupa el alto que queda (el resto es de
+     * las pestañas) y la barra de arriba se compacta para que entren el chip 9:16/16:9, Audio,
+     * Conectar y Rec en una sola fila.
+     */
+    private fun aplicarModoTcgCelular() {
+        // 1) La barra de arriba, compacta: cuatro chips que se reparten el ancho y «Rec» corto.
+        //    El medidor, el punto de directo y «Sin grabación» no caben en un teléfono: se ocultan y
+        //    el estado se ve en el cronómetro y en el propio botón (Jorge, 27/11/2026).
+        b.audioMeter.visibility = View.GONE
+        b.separadorBarra.visibility = View.GONE
+        b.liveDot.visibility = View.GONE
+        b.txtLive.visibility = View.GONE
+        b.espacioBarra.visibility = View.GONE
+        for (chip in listOf(b.btnSettings, b.btnOrientacion, b.btnAudio, b.btnFacebook)) {
+            chip.textSize = 9f
+            chip.maxLines = 1
+            chip.setPadding(0, 0, 0, 0)
+            chip.includeFontPadding = false
+            chip.layoutParams = LinearLayout.LayoutParams(0, 34.dp, 1f).apply { marginStart = 3.dp }
+        }
+        (b.txtTimer.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            it.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            it.marginStart = 4.dp
+            b.txtTimer.layoutParams = it
+        }
+        b.txtTimer.textSize = 12f
+        // La resolución del lienzo no cabe junto a los indicadores del sistema: el chip de arriba ya
+        // dice el formato y la resolución está en Ajustes (Jorge, 27/11/2026).
+        b.txtCanvasInfo.visibility = View.GONE
+        // La barra del programa con CPU/RAM/temperatura va en **una sola línea**: en un teléfono
+        // angosto (el POCO mide 375 dp de ancho) el texto se partía en dos renglones.
+        b.txtEtiquetaPrograma.textSize = 9.5f
+        b.txtEtiquetaPrograma.maxLines = 1
+        b.txtEtiquetaPrograma.ellipsize = android.text.TextUtils.TruncateAt.END
+        (b.btnRecord.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.width = 84.dp
+            it.height = 38.dp
+            it.marginStart = 4.dp
+            b.btnRecord.layoutParams = it
+        }
+        if (b.btnRecord.text != "Detener") b.btnRecord.text = "Rec"
+
+        // 2) El cuerpo se queda **solo con el programa**: las cámaras y los comentarios viven en las
+        //    pestañas, así que la columna de fuentes desaparece de la pantalla.
+        (b.panelFuentes.parent as? ViewGroup)?.removeView(b.panelFuentes)
+        b.panelFuentes.visibility = View.GONE
+        (b.panelPrograma.parent as? ViewGroup)?.removeView(b.panelPrograma)
+        b.cuerpo.removeAllViews()
+        b.cuerpo.orientation = LinearLayout.VERTICAL
+        b.cuerpo.addView(
+            b.panelPrograma,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        b.cuerpo.visibility = View.VISIBLE
+        // El panel del programa se queda a todo lo ancho: el monitor va centrado dentro.
+        b.panelPrograma.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        b.panelPrograma.setPadding(0, 0, 0, 0)
+        // 3) Programa y pestañas repartidos según esté de pie o acostado.
+        colocarCuerpoYPestanasTcg()
+        mostrarPestanaTcg(pestanaTcg)
+        b.cajaVideo.visibility = View.GONE
+        b.panelAjuste.visibility = View.GONE
+        b.scrollControles.visibility = View.GONE
+        L.i(
+            "tcg", "celular: " + if (resources.configuration.orientation ==
+                Configuration.ORIENTATION_LANDSCAPE
+            ) "programa a la izquierda y pestañas a la derecha" else
+                "programa arriba y pestañas abajo"
+        )
+    }
+
+    /**
+     * Monitor del Modo Pokémon en **celular**: el mayor rectángulo del formato elegido que entra en
+     * el panel del programa, centrado. El panel NO se encoge (aquí no hay columna lateral que
+     * alimentar), así el programa queda a la vista y centrado.
+     */
+    private fun acomodarMonitorTcgCelular(intento: Int = 0) {
+        val panel = b.panelPrograma
+        if (panel.width <= 0 || panel.height <= 0) {
+            if (intento < 10) {
+                b.cuerpo.postDelayed({ runCatching { acomodarMonitorTcg(intento + 1) } }, 200)
+            }
+            return
+        }
+        val aviso = if (intento > 0 && intento % 5 == 0) " · reintento $intento" else ""
+        L.i("tcg", "monitor celular: panel ${panel.width}x${panel.height}$aviso")
+        val anchoPanel = panel.width - panel.paddingStart - panel.paddingEnd
+        val cabecera = if (b.cabeceraPrograma.visibility == View.VISIBLE) b.cabeceraPrograma.height else 0
+        val altoPanel = panel.height - panel.paddingTop - panel.paddingBottom - cabecera - 4.dp
+        if (anchoPanel <= 80 || altoPanel <= 80) {
+            if (intento < 10) {
+                b.cuerpo.postDelayed({ runCatching { acomodarMonitorTcg(intento + 1) } }, 200)
+            }
+            return
+        }
+        var ancho = anchoPanel
+        var alto = if (tcgVertical) (ancho * 16f / 9f).toInt() else (ancho * 9f / 16f).toInt()
+        if (alto > altoPanel) {
+            alto = altoPanel
+            ancho = if (tcgVertical) (alto * 9f / 16f).toInt() else (alto * 16f / 9f).toInt()
+        }
+        // Desarmar la fila anterior (al girar o al cambiar de formato).
+        var indice = -1
+        val contenedorActual = b.canvasHost.parent
+        if (contenedorActual is LinearLayout && contenedorActual !== panel) {
+            indice = panel.indexOfChild(contenedorActual)
+            contenedorActual.removeView(b.canvasHost)
+            panel.removeView(contenedorActual)
+        }
+        if (indice < 0) indice = panel.indexOfChild(b.canvasHost)
+        if (b.canvasHost.parent === panel) panel.removeView(b.canvasHost)
+        val fila = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // Pegado a la izquierda: el monitor no se centra, así no queda un hueco muerto antes de
+            // la caja de comentarios (Jorge, 27/11/2026).
+            gravity = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) Gravity.CENTER else (Gravity.START or Gravity.TOP)
+        }
+        fila.addView(b.canvasHost, LinearLayout.LayoutParams(ancho, alto))
+        b.canvasHost.aspect = if (tcgVertical) 9f / 16f else 16f / 9f
+        // Acostado el monitor se centra en la columna (arriba y abajo queda el mismo aire); de pie va
+        // pegado arriba.
+        panel.addView(
+            fila,
+            indice.coerceAtLeast(0),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    gravity = Gravity.CENTER
+                }
+            }
+        )
+        // El programa se queda con el ancho exacto del monitor y el resto es del stream, con solo
+        // 6 dp de aire entre los dos.
+        // Acostado el programa se centra en su columna y el stream toma su parte por peso: si se
+        // aplicara el ancho exacto, el stream se quedaría con todo el ancho sobrante y quedaría
+        // desbalanceado (Jorge, 27/11/2026).
+        val dePie = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        if (dePie) {
+            val anchoCuerpo = ancho + panel.paddingStart + panel.paddingEnd
+            (b.cuerpo.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = anchoCuerpo
+                it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                it.weight = 0f
+                b.cuerpo.layoutParams = it
+            }
+            cajaStreamTcg?.let { col ->
+                (col.layoutParams as? LinearLayout.LayoutParams)?.let {
+                    it.width = 0
+                    it.height = ViewGroup.LayoutParams.MATCH_PARENT
+                    it.weight = 1f
+                    it.marginStart = 6.dp
+                    col.layoutParams = it
+                }
+            }
+        } else {
+            // Acostado los pesos ya los dejó armados `colocarCuerpoYPestanasTcg` (programa, stream y
+            // pestañas en una sola fila): aquí no se tocan, solo se centra el monitor.
+        }
+    }
+
+    /**
+     * Cronómetro con ▶ / ↺ para la pestaña Partida del celular: el del panel de comentarios queda en
+     * otra pestaña y durante una partida hay que tenerlo a mano (Jorge, 27/11/2026).
+     */
+    private fun filaCronometroCompacta(): View {
+        val fila = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(6.dp, 8.dp, 6.dp, 8.dp)
+        }
+        fila.addView(TextView(this).apply {
+            text = "PARTIDA"
+            textSize = 10f
+            setTextColor(ContextCompat.getColor(context, R.color.text_dim))
+        })
+        val valor = TextView(this).apply {
+            text = cronoTextoActual()
+            textSize = 22f
+            setTextColor(0xFFFFD21F.toInt())
+            typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.MONOSPACE,
+                android.graphics.Typeface.BOLD
+            )
+            setPadding(8.dp, 0, 6.dp, 0)
+        }
+        fila.addView(valor)
+        cronoCompactoTcg = valor
+        fila.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val alternar = TextView(this).apply {
+            text = if (cronoAndando) "⏸" else "▶"
+            textSize = 15f
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_chip)
+            setPadding(12.dp, 6.dp, 12.dp, 6.dp)
+            setOnClickListener {
+                alternarCronometroTcg()
+                text = if (cronoAndando) "⏸" else "▶"
+            }
+        }
+        fila.addView(alternar)
+        fila.addView(TextView(this).apply {
+            text = "↺"
+            textSize = 15f
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setPadding(12.dp, 6.dp, 12.dp, 6.dp)
+            setOnClickListener {
+                reiniciarCronometroTcg()
+                alternar.text = "▶"
+            }
+        })
+        return fila
+    }
+
     /**
      * Aplica el modo al arrancar y cada vez que cambia el formato: sin plantillas, sin rotación
      * libre y sin las herramientas que no van.
      *
-     * En **16:9** el monitor va a la izquierda con la columna de comentarios a su derecha y las dos
-     * tarjetas de jugador debajo. En **9:16** (vertical, para TikTok) la pantalla se pone de pie: la
-     * columna de cámaras y comentarios queda a la izquierda, el monitor 9:16 al centro-derecha y las
-     * dos tarjetas de jugador **una debajo de otra** al pie, para que quepan completas.
+     * En **tablet** 16:9 el monitor va a la izquierda con la columna de comentarios a su derecha y
+     * las dos tarjetas de jugador debajo; en **tablet 9:16** la pantalla se pone de pie y el panel se
+     * reacomoda; en **celular** el programa va arriba y lo demás en pestañas (ver
+     * [aplicarModoTcgCelular]).
      */
     private fun aplicarModoTcg() {
         requestedOrientation = if (tcgVertical) {
@@ -10945,24 +11613,41 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         b.scrollControles.visibility = View.GONE
         // Fuera overlays y medios: en este modo solo van las 4 cámaras.
         ocultarSeccionesTcg()
-        // Columna de cámaras y monitor: reparto según el formato.
-        if (tcgVertical) {
-            // En 9:16 el ancho del programa lo fija el monitor (acomodarMonitorTcgVertical lo mide y
-            // ajusta); aquí solo se deja un valor de arranque y las fuentes se llevan todo el resto.
-            b.panelFuentes.layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
-            )
-            b.panelPrograma.layoutParams = LinearLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.62f).toInt(),
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+        // La escena sigue el formato del modo: el mismo dibujo (banner, mesa, jugadores) se reacomoda.
+        val aspecto = if (tcgVertical) 9f / 16f else 16f / 9f
+        b.canvas.scene.aspect = aspecto
+        b.canvasHost.aspect = aspecto
+        hub.vertical = lienzoVertical
+        if (esPantallaCelular()) {
+            // En el teléfono hay otro diseño: programa arriba y pestañas abajo.
+            montarPestanasTcg()
+            dibujarBannerTcg()
+            montarPanelTcg()
+            aplicarModoTcgCelular()
         } else {
-            b.panelFuentes.layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 0.195f
-            )
-            b.panelPrograma.layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 0.81f
-            )
+            // Columna de cámaras y monitor: reparto según el formato.
+            if (tcgVertical) {
+                // En 9:16 el ancho del programa lo fija el monitor (acomodarMonitorTcgVertical lo mide y
+                // ajusta); aquí solo se deja un valor de arranque y las fuentes se llevan todo el resto.
+                b.panelFuentes.layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
+                )
+                b.panelPrograma.layoutParams = LinearLayout.LayoutParams(
+                    (resources.displayMetrics.widthPixels * 0.62f).toInt(),
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            } else {
+                b.panelFuentes.layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.195f
+                )
+                b.panelPrograma.layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.81f
+                )
+            }
+            // En vertical la barra de arriba se reparte en dos filas (si no, el botón de grabar se sale).
+            acomodarBarraTcg()
+            dibujarBannerTcg()
+            montarPanelTcg()
         }
         b.contenido.setPadding(0, 0, 0, 0)
         b.llGrid.requestLayout()
@@ -10973,15 +11658,6 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             (z.parent as? ViewGroup)?.removeView(z)
             z.visibility = View.GONE
         }
-        // La escena sigue el formato del modo: el mismo dibujo (banner, mesa, jugadores) se reacomoda.
-        val aspecto = if (tcgVertical) 9f / 16f else 16f / 9f
-        b.canvas.scene.aspect = aspecto
-        b.canvasHost.aspect = aspecto
-        hub.vertical = lienzoVertical
-        // En vertical la barra de arriba se reparte en dos filas (si no, el botón de grabar se sale).
-        acomodarBarraTcg()
-        dibujarBannerTcg()
-        montarPanelTcg()
         // Lista de los mazos más usados del formato: se refresca al entrar al modo, una vez al día.
         // También si la caché de iconos es de una versión anterior (por ejemplo al pasar a dos iconos).
         if (com.jfrmedia.switcher.studio.tcg.Mazos.vieja(this) ||
@@ -11036,6 +11712,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private fun acomodarMonitorTcg(intento: Int = 0) {
         if (!modoTcg) return
+        // En el celular el programa va arriba y solo: su medida la calcula su propio método.
+        if (esPantallaCelular()) {
+            acomodarMonitorTcgCelular(intento)
+            return
+        }
         val verticalAhora =
             resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         // El monitor se arma según el formato del modo. Al cambiar de formato la pantalla tiene que
