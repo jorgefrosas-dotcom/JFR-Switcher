@@ -8,8 +8,11 @@
 - **Versión: 0.5.0 (código 32)**. Compilada, instalada en la tablet y **NO publicada** en GitHub
   (Jorge decide cuándo «sacamos versión»).
 - Repo local (PC de trabajo): `C:\Users\user\Documents\DeepSeek\JFR-Switcher`
-- Rama: **`calidad-1080p`** — último commit de código: **`a700fd3`** (notas: `8f8c565`).
-- Bundle más reciente: **`JFR-Switcher-8f8c565-20261209-1506.bundle`** (grupo Documentos y USB).
+- Rama: **`calidad-1080p`** — último commit **de código**: **`a700fd3`** (después van solo notas y
+  esta guía).
+- Bundle: **`E:\CyberPower1\espejo\proyectos\JFR-Switcher\repo.bundle`** (regenerado el 9/12 a las
+  15:46, con la rama `calidad-1080p` completa) y, en el grupo Documentos, **el bundle más reciente
+  del 9/12**.
 - APK listos para instalar: `_material\JFR-Switcher-0.5.0.apk` y `_material\JFR-Camera-0.5.0.apk`
   (también copiados al USB en `espejo\entregables\`).
 
@@ -120,9 +123,10 @@ adb install -r _material\JFR-Camera-0.5.0.apk
 ## 7. Dónde está cada cosa
 
 - **USB** (`E:\CyberPower1\`):
-  - `espejo\proyectos\JFR-Switcher\repo.bundle` — todo el historial de git.
-  - `espejo\proyectos\JFR-Switcher\claves\` — keystore y keystore.properties.
-  - `espejo\entregables\` — los APK 0.5.0 listos para instalar.
+  - `espejo\proyectos\JFR-Switcher\repo.bundle` — todo el historial de git (regenerado el 9/12).
+  - `espejo\privado\proyectos\JFR-Switcher\` — `keystore.properties` y `keystore\jfr-upload.jks`.
+  - `espejo\entregables\` — los APK 0.5.0 y esta misma guía.
   - `espejo\memoria\` — esta guía y el resto de la memoria compartida.
-- **Grupo Documentos (Telegram)**: bundle `JFR-Switcher-8f8c565-20261209-1506.bundle`.
-- **En el proyecto**: `docs\NOTAS-0.5.0.md` (notas de versión) y `CAMBIOS-SIN-PUBLICAR.md`.
+- **Grupo Documentos (Telegram)**: el bundle más reciente del 9/12.
+- **En el proyecto**: `docs\NOTAS-0.5.0.md` (notas de versión),
+  `docs\PARA-SEGUIR-EN-PC-PERSONAL.md` (esta guía) y `CAMBIOS-SIN-PUBLICAR.md`.
