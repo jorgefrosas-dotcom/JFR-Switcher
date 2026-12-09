@@ -8938,6 +8938,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (esGaming) {
             b.canvas.scene.maxCams = 6
             monitor.scene.maxCams = 6
+            // Y las fuentes se acomodan con el dedo en el preview (arrastrar y estirar).
+            b.canvas.moverCamaras = true
         }
         // Ahora el monitor sí se usa: se le enganchan las cámaras que ya estaban conectadas.
         hub.all().forEach { session ->

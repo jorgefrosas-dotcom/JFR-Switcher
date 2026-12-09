@@ -1033,6 +1033,15 @@ class CompositorView @JvmOverloads constructor(
      */
     var editable: Boolean = true
 
+    /**
+     * Permite **arrastrar y estirar las cámaras** con el dedo.
+     *
+     * En los modos de siempre el marco de la cámara lo decide el modo (al aire, PiP o pantalla
+     * partida), así que el video no se toca. En el Modo Gaming la escena es libre: Jorge coloca
+     * cada cámara y cada pantalla donde quiere (9/12/2026).
+     */
+    var moverCamaras: Boolean = false
+
     private var touchItem: CanvasItem? = null
     private var scaleMode = false
     private var zoomMode = false
@@ -1075,7 +1084,7 @@ class CompositorView @JvmOverloads constructor(
                     startMidX = midX(event) / width
                     startMidY = midY(event) / height
                     val cam = touchItem as? CamItem
-                    if (cam != null) {
+                    if (cam != null && !moverCamaras) {
                         // Dos dedos sobre una cámara = zoom de la fuente.
                         zoomMode = true
                         scaleMode = false
@@ -1083,6 +1092,7 @@ class CompositorView @JvmOverloads constructor(
                         startPanX = cam.panX
                         startPanY = cam.panY
                     } else {
+                        // Con la escena libre (Gaming), dos dedos **cambian el tamaño** del recuadro.
                         zoomMode = false
                         scaleMode = true
                         touchItem?.let { startRect.set(it.rect) }
@@ -1133,8 +1143,8 @@ class CompositorView @JvmOverloads constructor(
                     val dy = y - downY
                     // El video no se mueve ni se redimensiona con el dedo: su marco lo
                     // define el modo (al aire, PiP o pantalla partida). Solo los overlays
-                    // se arrastran.
-                    if (item is CamItem) return true
+                    // se arrastran. En el Modo Gaming sí se mueven (escena libre).
+                    if (item is CamItem && !moverCamaras) return true
                     if (abs(dx) > 0.004f || abs(dy) > 0.004f) didMove = true
                     val nx = clampX(startRect.left + dx, item.rect.width())
                     val ny = clampY(startRect.top + dy, item.rect.height())
