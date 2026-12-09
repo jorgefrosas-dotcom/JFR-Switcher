@@ -135,14 +135,27 @@ class AudioJuego(private val app: Context) {
             var csd: ByteArray? = null
             var saludoEnviado = false
             val marca = System.nanoTime()
+            // Control de ritmo: algunos equipos entregan el audio interno más rápido que el tiempo
+            // real cuando no hay nada sonando. Sin esto, el celular mandaba 20 veces más audio del
+            // que dura el sonido y la tablet no alcanzaba a consumirlo (visto el 9/12/2026).
+            var muestrasCapturadas = 0L
 
             while (corriendo) {
-                // 1) micrófono interno del juego -> codificador
+                // 1) audio interno del juego -> codificador
                 val leido = grabador.read(pcm, 0, pcm.size)
                 if (leido <= 0) {
                     Thread.sleep(5)
                     continue
                 }
+                // Se avanza el reloj de las muestras y, si vamos adelantados, se espera.
+                muestrasCapturadas += leido / (2 * CANALES)
+                val esperadoNs = muestrasCapturadas * 1_000_000_000L / RATE
+                val transcurridoNs = System.nanoTime() - marca
+                val sobraNs = esperadoNs - transcurridoNs
+                if (sobraNs > 2_000_000L) {
+                    Thread.sleep((sobraNs / 1_000_000L).coerceAtMost(50L))
+                }
+
                 val entrada = codificador.dequeueInputBuffer(10_000)
                 if (entrada >= 0) {
                     val buf = codificador.getInputBuffer(entrada) ?: continue

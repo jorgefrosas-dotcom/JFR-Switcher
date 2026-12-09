@@ -16,6 +16,15 @@ object AudioJuegoMix {
     /** 3 segundos de PCM 16 bits mono a 48 kHz. */
     private const val CAPACIDAD = 48_000 * 2 * 3
 
+    /**
+     * Cuánto audio se deja en cola como máximo: **200 ms**.
+     *
+     * Un búfer más grande aguanta mejor los tirones de la red, pero retrasa el sonido respecto al
+     * video: si se deja crecer a 3 s, el juego se oye 3 segundos tarde. Cuando se pasa de 200 ms se
+     * **descarta lo más viejo**, así el retraso no crece (Jorge, 9/12/2026).
+     */
+    private const val OBJETIVO = 48_000 * 2 * 200 / 1000
+
     private val buffer = ByteArray(CAPACIDAD)
     private var lectura = 0
     private var escritura = 0
@@ -34,6 +43,13 @@ object AudioJuegoMix {
     @Volatile
     var perdidos: Long = 0
         private set
+
+    /** Cuántos bytes se han recibido en total (diagnóstico). */
+    @Volatile
+    var recibidos: Long = 0
+        private set
+
+    private var ultimoAviso = 0L
 
     fun conectar() {
         synchronized(candado) { fuentes++ }
@@ -75,7 +91,33 @@ object AudioJuegoMix {
                 i++
             }
             disponibles += restantes
+            recibidos += restantes.toLong()
+            // Si se acumula más de lo que se quiere de retraso, se descarta lo más viejo.
+            if (disponibles > OBJETIVO) {
+                val sobran = disponibles - OBJETIVO
+                lectura = (lectura + sobran) % CAPACIDAD
+                disponibles = OBJETIVO
+                perdidos += sobran.toLong()
+            }
+            avisarCadaRato()
         }
+    }
+
+    /**
+     * Deja en el log, cada 5 s, cuánto audio del juego ha llegado y cuánto queda en cola.
+     * Es la forma de comprobar que el sonido del celular está entrando (y si se está perdiendo).
+     */
+    private fun avisarCadaRato() {
+        val ahora = System.currentTimeMillis()
+        if (ahora - ultimoAviso < 5000) return
+        ultimoAviso = ahora
+        if (fuentes <= 0) return
+        fun ms(bytes: Long): Long = bytes / 2 * 1000 / 48_000
+        com.jfrmedia.switcher.core.util.L.i(
+            "juego",
+            "audio del juego: ${ms(recibidos)} ms recibidos · " +
+                "${ms(perdidos)} ms perdidos · ${ms(disponibles.toLong())} ms en cola"
+        )
     }
 
     /**

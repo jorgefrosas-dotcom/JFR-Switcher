@@ -20,8 +20,11 @@ Notas completas en `docs/NOTAS-0.4.1.md`.
 - **Compartir la pantalla del celular** desde JFR Camera: botón de fuente con **Cámara**,
   **Pantalla** y **Pantalla + cám** (pantalla y cámara frontal a la vez, como dos fuentes).
 - **Sonido del juego**: el celular manda su audio interno (AAC 48 kHz) por un canal aparte y la
-  tablet lo mezcla con el micrófono al grabar y al transmitir.
+  tablet lo mezcla con el micrófono al grabar y al transmitir. Va **al ritmo real** y con solo
+  200 ms en cola (si se acumula más se descarta lo viejo, para que no se oiga con retraso).
 - **Arreglo de protocolo:** la tablet ya no manda comandos antes del saludo de bienvenida (rompía
   el enlace nuevo de pantalla).
-- Notas completas en `docs/NOTAS-0.5.0.md`. Pendiente de probar con los celulares reales y un
-  juego de verdad.
+- **Probado con el S20+ real:** pantalla compartida al switcher y grabación de 26.31 s con video
+  1280×720 y pista de audio de 26.22 s.
+- Notas completas en `docs/NOTAS-0.5.0.md`. Pendiente de probar con un juego de verdad (contenido
+  del sonido) y un directo de Gaming completo.

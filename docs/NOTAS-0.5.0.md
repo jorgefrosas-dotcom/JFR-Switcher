@@ -39,20 +39,32 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
 - La tablet lo decodifica y lo **mezcla con el micrófono** al grabar y al transmitir: el archivo y
   el directo llevan una sola pista con las dos cosas.
 - El sonido se captura **con el mismo permiso de pantalla**: no hay que conceder nada más.
+- La tablet guarda como máximo **200 ms** de audio en cola: si la red se atora un momento no se
+  corta, y si se acumula más se descarta lo más viejo para que el juego no se oiga con retraso.
+- El envío va **al ritmo real** del audio. Algunos equipos entregan el audio interno más rápido de
+  lo que dura; sin ese control el celular mandaba 20 veces más sonido y la tablet lo perdía
+  (corregido el 9/12/2026, probado con el S20+).
 - Si el celular deja de mandar audio, la mezcla sigue con el micrófono sin cortarse.
 
-## Lo que se probó en la tablet (9/12/2026)
+## Lo que se probó (9/12/2026)
 
-- Modo Gaming: layout, seis botones de composición y transición al aire.
-- Compartir pantalla desde la propia tablet: imagen en la tarjeta, en el preview y en el programa.
-- **Pantalla + cámara a la vez**: la tablet mostró las dos fuentes (2 / 6) y la composición
-  «Juego + cam» quedó al aire con la cámara en la esquina.
-- El canal de audio del juego se conectó y el decodificador arrancó a 48 kHz.
+- **En la tablet, con ella misma como fuente:** layout de Modo Gaming, seis composiciones,
+  transición al aire, compartir pantalla y **pantalla + cámara a la vez** (2 / 6 fuentes).
+- **Con el S20+ de verdad (Android 13):** compartió su pantalla al switcher; la tablet recibió la
+  imagen (1280×630) y el **audio del juego al ritmo correcto**, y se grabó un clip de 26.31 s con
+  video 1280×720 (29.6 fps) y **pista de audio de 26.22 s** en el mismo archivo.
+
+## Ojo con el aviso de pantalla según el Android
+
+- **Android 13 y anteriores** (S20+): el aviso es «¿Iniciar grabación o envío de contenido?» y se
+  elige **Empezar ahora** → se comparte **toda la pantalla**.
+- **Android 15, 16 y 17** (POCO): el aviso nuevo pide elegir entre **toda la pantalla** y
+  **compartir una sola app**. Para jugar hay que elegir **toda la pantalla** (o la app del juego si
+  se quiere compartir solo esa). Si se elige una app, solo se ve esa app.
 
 ## Lo que falta probar (con los celulares de verdad)
 
-- Un juego real en el POCO y en el S20+: que la pantalla salga con sus colores y que el **sonido
-  del juego** llegue a la tablet (aquí se probó con el audio de la propia tablet, que está en
-  silencio).
-- Un directo de Gaming completo con las dos fuentes y el audio mezclado.
-- Si el audio y la imagen del juego quedan desfasados, ajustar el búfer del mezclador.
+- Un **juego real** en el POCO y en el S20+: color de la pantalla y **contenido** del sonido del
+  juego en la tablet (aquí el S20+ no estaba reproduciendo audio, así que la pista salió en
+  silencio aunque el canal funciona al ritmo correcto).
+- Un **directo de Gaming completo** con las dos fuentes y el audio mezclado.
