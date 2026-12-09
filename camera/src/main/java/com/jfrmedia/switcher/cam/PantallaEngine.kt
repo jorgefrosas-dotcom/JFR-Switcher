@@ -86,6 +86,10 @@ class PantallaEngine(contexto: Context, private val escucha: Escucha) {
     private var ultimoHost: String = ""
     private var ultimoPuerto: Int = Proto.DEFAULT_PORT
 
+    /** true mientras el hilo de cierre está soltando todo (evita cerrar dos veces). */
+    @Volatile
+    private var cerrando = false
+
     /** Llamado si Android cancela la proyección (el usuario pulsó «Detener» en el aviso). */
     var alCancelarProyeccion: (() -> Unit)? = null
 
@@ -104,22 +108,37 @@ class PantallaEngine(contexto: Context, private val escucha: Escucha) {
         }
     }
 
-    fun desconectar(motivo: String? = null) {
-        sonido?.detener()
-        sonido = null
-        correrEnCualquierHilo {
-            runCatching { canal?.send(Msg.builder(Proto.BYE).build()) }
-            cerrarTodo()
-        }
-        if (motivo != null) cambiarEstado(EstadoEnlace.SIN_CONECTAR, motivo)
-    }
+    fun desconectar(motivo: String? = null) = cerrar(motivo, liberarRecursos = false)
 
-    fun liberar() {
-        desconectar()
-        runCatching { egl?.release() }
-        egl = null
-        runCatching { fabrica?.dispose() }
-        fabrica = null
+    fun liberar() = cerrar(null, liberarRecursos = true)
+
+    /**
+     * Cierra el enlace y suelta todo.
+     *
+     * **El desmontaje NO se hace en el hilo que llama** (que suele ser el de la pantalla, porque
+     * viene del botón, del aviso de Android o del servicio): soltar el `VirtualDisplay`, la textura
+     * y WebRTC puede tardar y dejaba la app congelada («no responde») y el aviso de «compartiendo
+     * pantalla» encendido para siempre (le pasó a Jorge el 9/12/2026 con el S20+).
+     */
+    private fun cerrar(motivo: String?, liberarRecursos: Boolean) {
+        cambiarEstado(EstadoEnlace.SIN_CONECTAR, motivo ?: "Compartir pantalla detenido")
+        if (cerrando) return
+        cerrando = true
+        Thread({
+            runCatching {
+                sonido?.detener()
+                sonido = null
+                runCatching { canal?.send(Msg.builder(Proto.BYE).build()) }
+                cerrarTodo()
+                if (liberarRecursos) {
+                    runCatching { egl?.release() }
+                    egl = null
+                    runCatching { fabrica?.dispose() }
+                    fabrica = null
+                }
+            }
+            cerrando = false
+        }, "jfr-pantalla-cierre").apply { isDaemon = true }.start()
     }
 
     private fun bucle(ip: String, puerto: Int, proyeccion: MediaProjection) {
@@ -186,6 +205,15 @@ class PantallaEngine(contexto: Context, private val escucha: Escucha) {
             sonido = null
             escucha.onSonido(false)
             cerrarTodo()
+            // Si el enlace se cerró solo (se cerró la tablet o se cayó el WiFi), antes el estado se
+            // quedaba en «conectada» y la app seguía diciendo que compartía sin mandar nada. Ahora
+            // se corta de verdad y la pantalla lo avisa.
+            if (estado == EstadoEnlace.CONECTADA || estado == EstadoEnlace.CONECTANDO) {
+                cambiarEstado(
+                    EstadoEnlace.SIN_CONECTAR,
+                    "Se cerró el enlace de la pantalla con la tablet"
+                )
+            }
         }
     }
 
@@ -515,8 +543,6 @@ class PantallaEngine(contexto: Context, private val escucha: Escucha) {
         L.w(TAG, mensaje)
         hiloPrincipal.post { escucha.onEstado(estado, mensaje) }
     }
-
-    private fun correrEnCualquierHilo(bloque: () -> Unit) = bloque()
 
     private fun nombreDispositivo(): String {
         val modelo = "${Build.MANUFACTURER} ${Build.MODEL}".trim()

@@ -66,6 +66,22 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
   **compartir una sola app**. Para jugar hay que elegir **toda la pantalla** (o la app del juego si
   se quiere compartir solo esa). Si se elige una app, solo se ve esa app.
 
+## Arreglo del 9/12 (tarde): la pantalla se quedaba «compartiendo» y la app trabada
+
+- **Lo reportó Jorge con el S20+:** la app decía que estaba compartiendo pantalla, la tablet no
+  recibía nada y no dejaba detenerla.
+- **Causa 1 — se quedaba el aviso:** si el enlace se cerraba solo (se cerró el switcher o se cayó el
+  WiFi), el estado se quedaba en «conectada» y el servicio en primer plano seguía vivo con su aviso.
+- **Causa 2 — la app se trababa:** al apagarse la proyección, el desmontaje (soltar el
+  `VirtualDisplay`, la textura y WebRTC) se hacía **en el hilo de la pantalla** y la dejaba sin
+  responder (ANR de Android).
+- **Arreglo:** el desmontaje ahora va en un hilo aparte; al cerrarse el enlace la app corta sola, se
+  pone en «Sin conectar» y apaga el aviso; y si el servicio termina (botón **Detener** del aviso),
+  apaga también la proyección para que Android no deje el aviso encendido.
+- **Probado en la tablet con la app nueva:** al matar el switcher, la app cortó sola (aviso apagado,
+  proyección en `null`, servicio detenido) y siguió respondiendo; con el botón **Desconectar** de la
+  app, lo mismo. Sin ANR nuevos.
+
 ## Lo que falta probar
 
 - Un **juego real** en el POCO y en el S20+ (que el juego se vea y suene como debe; el camino del

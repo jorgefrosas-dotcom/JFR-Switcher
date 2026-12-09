@@ -89,7 +89,8 @@ class ProyeccionServicio : Service() {
         }
 
         fun olvidar() {
-            proyeccion = null
+            // La proyección NO se borra aquí: la detiene `onDestroy` del servicio. Si se borrara
+            // antes, el aviso de «compartiendo pantalla» de Android se quedaba encendido.
             alListo = null
             alDetener = null
         }
@@ -164,7 +165,12 @@ class ProyeccionServicio : Service() {
 
     override fun onDestroy() {
         activo = false
+        val mp = proyeccion
         proyeccion = null
+        // Si el servicio termina (botón «Detener» del aviso, o porque la app ya no lo necesita)
+        // hay que apagar la proyección: si no, Android deja el aviso de «compartiendo pantalla»
+        // encendido aunque ya no haya nada compartiendo (Jorge, 9/12/2026 con el S20+).
+        runCatching { mp?.stop() }
         L.i("proyeccion", "servicio detenido")
         super.onDestroy()
     }

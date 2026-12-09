@@ -472,6 +472,11 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
                 if (fuente == Fuente.CAMARA) return@runOnUiThread
                 mostrarEstado(estado, mensaje)
                 conectada = estado == EstadoEnlace.CONECTADA
+                // Si el enlace de pantalla se cerró, el servicio en primer plano ya no sirve y su
+                // aviso se quedaba encendido: se apaga para que no siga diciendo que comparte.
+                if (estado == EstadoEnlace.SIN_CONECTAR || estado == EstadoEnlace.ERROR) {
+                    ProyeccionServicio.detener(this@CameraActivity)
+                }
             }
         }
 
