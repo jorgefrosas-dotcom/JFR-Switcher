@@ -96,6 +96,11 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
   - La pantalla del celular sigue entrando **completa** (sin recortes).
 - **Probado en la tablet:** dos fuentes (cámara + pantalla) acomodadas a mano, y el botón
   **＋ Texto** abre el editor con sus opciones.
+- **Arreglo del mismo día:** el compositor **no dejaba arrastrar las cámaras** (a propósito, porque
+  en los otros modos el marco lo define el modo). En Gaming ahora **un dedo mueve** el recuadro y
+  **dos dedos lo estiran**; el monitor de programa sigue sin poder editarse.
+- **La app de cámara ya no está en la tablet:** se usó para las pruebas y se desinstaló, así el
+  switcher no ofrece grabar su propia pantalla.
 
 ## Ajuste del 9/12 (tarde): pantalla completa sin recortes y programa en 1080
 
