@@ -484,6 +484,8 @@ class Recorder(private val context: Context) {
     private fun procesarPcm(pcm: ByteArray, bytes: Int) {
         if (silencio) {
             java.util.Arrays.fill(pcm, 0, bytes, 0.toByte())
+            // El sonido del juego no se silencia con el micrófono: sigue en el archivo.
+            com.jfrmedia.switcher.studio.audio.AudioJuegoMix.mezclar(pcm, bytes)
             monitor?.escribir(pcm, bytes)
             return
         }
@@ -493,6 +495,8 @@ class Recorder(private val context: Context) {
         } else if (ganancia != 1f) {
             aplicarGanancia(pcm, bytes, ganancia)
         }
+        // Se suma el sonido que los celulares mandan del juego (si hay alguno).
+        com.jfrmedia.switcher.studio.audio.AudioJuegoMix.mezclar(pcm, bytes)
         monitor?.escribir(pcm, bytes)
     }
 

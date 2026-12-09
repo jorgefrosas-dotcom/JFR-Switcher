@@ -115,6 +115,15 @@
                 android:layout_height="34dp"
                 android:layout_marginStart="6dp"
                 android:text="@string/conectar" />
+
+            <!-- Qué manda este celular: cámara, pantalla del juego o las dos. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFuente"
+                style="@style/Widget.JfrCam.BotonMini"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:text="@string/fuente_camara" />
         </LinearLayout>
     </LinearLayout>
 

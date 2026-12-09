@@ -108,6 +108,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     private val hub = CameraHub()
     private val server = StudioServer(hub)
+    /** Canal del sonido del juego (los celulares del Modo Gaming lo mandan aparte del video). */
+    private val audioRemoto = com.jfrmedia.switcher.studio.audio.AudioRemoto()
     /**
      * Handler de la interfaz.
      *
@@ -153,6 +155,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     /** true = Modo Pokémon TCG: sin plantillas ni ajustes de imagen, con el banner del torneo en el video. */
     private var modoTcg = false
+
+    /**
+     * true = **Modo Gaming**: tercera forma de trabajo, aparte de los modos de siempre y del
+     * Pokémon. Los celulares pueden mandar la pantalla del juego (y su cámara frontal a la vez) y
+     * el monitor de programa tiene seis composiciones propias. Va siempre en 16:9.
+     */
+    private var modoGaming = false
 
     /**
      * Formato del Modo Pokémon: `false` = 16:9 horizontal (YouTube/Facebook de siempre),
@@ -747,6 +756,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         b = ActivityStudioBinding.inflate(layoutInflater)
         setContentView(b.root)
 
+        // El modo de trabajo se lee antes de armar la parrilla: la cantidad de tarjetas depende de él.
+        val prefsInicio = getSharedPreferences(PREFS, MODE_PRIVATE)
+        modoGaming = prefsInicio.getString(CLAVE_MODO_TRABAJO, "") == MODO_GAMING
+
         recorder = Recorder(this)
         recorder.onError = { msg -> toast(msg) }
         b.canvas.listener = this
@@ -754,6 +767,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // al ponerla en vertical entra el Modo Studio.
         if (esPantallaCelular()) {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+        } else if (modoGaming) {
+            // Gaming es siempre 16:9 horizontal: el programa no gira con la tablet.
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         } else if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_MODO_TCG, false)) {
             // Modo Pokémon: la pantalla va en el formato elegido (9:16 vertical para TikTok o 16:9).
             // En un **celular**, si todavía no se eligió nunca, arranca de pie: es donde se usa el
@@ -787,7 +803,19 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
         vertical = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_VERTICAL, false)
         // Modo Pokémon TCG: el formato del modo es propio (`tcgVertical`), no el de los modos de siempre.
-        modoTcg = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_MODO_TCG, false)
+        // El modo de trabajo se guarda como texto (`normal` / `pokemon` / `gaming`); si la preferencia
+        // vieja no existe todavía, se respeta la bandera de Pokémon de las versiones anteriores.
+        val prefsModo = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val guardado = prefsModo.getString(CLAVE_MODO_TRABAJO, null)
+        modoTcg = if (guardado != null) {
+            guardado == MODO_POKEMON
+        } else {
+            prefsModo.getBoolean(CLAVE_MODO_TCG, false)
+        }
+        if (modoGaming) {
+            modoTcg = false
+            vertical = false
+        }
         if (modoTcg) {
             vertical = false
             val prefsTcg = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -869,6 +897,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // El QR lleva el puerto real, así que las cámaras que lo escaneen no fallan.
             toast("El 8787 estaba ocupado: esta tablet usa el puerto ${server.port} (va en el QR)")
         }
+        // Canal del sonido del juego: un puerto aparte, que los celulares reciben en la bienvenida.
+        audioRemoto.alCambiar = {
+            runOnUiThread {
+                runCatching { actualizarAudioJuego() }
+            }
+        }
+        hub.audioPort = audioRemoto.iniciar(server.port + 1)
         refreshUi()
         updatePairingLabels()
         if (modoTcg) aplicarModoTcg()
@@ -1017,6 +1052,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         runCatching { rutaAudio.dejarDeObservar() }
         runCatching { localCam.detener() }
         runCatching { if (recorder.isRecording) { vistaAlAire().endRecordingOutput(); recorder.stop() } }
+        runCatching { audioRemoto.detener() }
+        hub.audioPort = 0
         runCatching { server.stop() }
         runCatching { hub.shutdown() }
         tiles.forEach { runCatching { it.release() } }
@@ -1130,6 +1167,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             .forEach { b.canvas.scene.remove(it) }
         b.canvas.requestRender()
         refreshUi()
+    }
+
+    /** Avisa cuando entra o sale el sonido del juego de un celular. */
+    private fun actualizarAudioJuego() {
+        val fuentes = com.jfrmedia.switcher.studio.audio.AudioJuegoMix.fuentes
+        toast(
+            if (fuentes > 0) "Sonido del juego conectado ($fuentes celular${if (fuentes > 1) "es" else ""})"
+            else "Sin sonido del juego"
+        )
     }
 
     private fun refreshUi() {
@@ -3399,6 +3445,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // Modo Pokémon TCG: dos columnas. Arriba los dos jugadores (verticales) y abajo la mesa y
         // el ambiente (horizontales), que es la forma de cada cámara en el programa (Jorge, 23/11/2026).
         modoTcg -> 2
+        // Modo Gaming: seis fuentes en una sola fila, como en el Modo Studio 9:16 (así se ven
+        // todas de un golpe y la franja no le quita alto a los monitores).
+        modoGaming -> 6
         // En celular la columna es más ancha: 2 tarjetas por fila, más grandes. Para ver el resto se
         // desliza la columna (pedido de Jorge, 29/10).
         esPantallaCelular() -> 2
@@ -3447,7 +3496,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // En vertical de tablet no hay cámara local; en el celular sí (es su propia cámara).
         // 7 fuentes: 6 cámaras remotas + la cámara del equipo (que rota entre frontal y trasera).
         // En Modo Pokémon TCG son 4 fuentes fijas: Jugador 1, Jugador 2, Mesa y Ambiente.
-        val total = if (modoTcg) 4 else if (vertical && !modoStudio && !esPantallaCelular()) 6 else 7
+        // En Modo Gaming son 6: las pantallas y cámaras de los celulares (la cámara de la tablet
+        // no se usa en este modo, Jorge 9/12/2026).
+        val total = when {
+            modoGaming -> 6
+            modoTcg -> 4
+            vertical && !modoStudio && !esPantallaCelular() -> 6
+            else -> 7
+        }
         // Modo Pokémon TCG en **tablet**: los dos jugadores arriba (verticales), la **mesa a todo lo
         // ancho** y **el ambiente debajo**. En **celular** van las cuatro en una parrilla de 2×2 para
         // que se vean completas sin bajar (Jorge, 27/11/2026).
@@ -4861,6 +4917,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         val alto = if (altoGrabando > 0) altoGrabando else recAlto
         b.txtCanvasInfo.text = when {
             modoTcg -> "${if (tcgVertical) "9:16" else "16:9"} · $ancho×$alto"
+            modoGaming -> "16:9 · $ancho×$alto"
             modoStudio -> "${if (studioVertical) "9:16" else "16:9"} · $ancho×$alto"
             vertical -> "$ancho×$alto"
             else -> "16:9 · $ancho×$alto"
@@ -4871,6 +4928,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     }
 
     private fun cambiarOrientacion(nuevoVertical: Boolean) {
+        // Modo Gaming: el programa es siempre 16:9, así que el chip no cambia nada.
+        if (modoGaming) {
+            toast("${if (studioVertical) "9:16" else "16:9"} · Modo Gaming siempre va en 16:9")
+            return
+        }
         // En Modo Studio el chip cambia el formato del modo (9:16 / 16:9) sin salir de él:
         // monitores y tarjetas cambian juntos.
         if (modoStudio) {
@@ -6336,8 +6398,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         } else {
             // Solo se enciende sola si el usuario la dejó encendida la última vez. En Modo Pokémon
             // NO: ahí la cámara de la tablet es opcional (cámara 4) y si se encendiera sola le
-            // quitaría el lugar al cuarto celular (Jorge, 21/11/2026).
-            if (!modoTcg &&
+            // quitaría el lugar al cuarto celular (Jorge, 21/11/2026). En Modo Gaming tampoco: ese
+            // modo es solo con los celulares (Jorge, 9/12/2026).
+            if (!modoTcg && !modoGaming &&
                 getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(CLAVE_TABLET_CAM, false) &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
@@ -7707,7 +7770,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     private fun showSettings() {
         val db = DialogSettingsBinding.inflate(layoutInflater)
-        db.rgModoTrabajo.check(if (modoTcg) R.id.rbModoPokemon else R.id.rbModoStudio)
+        db.rgModoTrabajo.check(
+            when {
+                modoTcg -> R.id.rbModoPokemon
+                modoGaming -> R.id.rbModoGaming
+                else -> R.id.rbModoStudio
+            }
+        )
         // Diseño del banner del torneo (solo aplica al Modo Pokémon TCG).
         val radioBanner = when (estadoTcg.paleta) {
             2 -> R.id.rbBanner2
@@ -7828,19 +7897,37 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         val dialog = AlertDialog.Builder(this).setView(db.root).create()
         db.btnClose.setOnClickListener {
             // Cambio de modo de trabajo: se guarda y se vuelve a armar la pantalla.
-            val pedidoTcg = db.rbModoPokemon.isChecked
-            if (pedidoTcg != modoTcg) {
+            val pedido = when {
+                db.rbModoPokemon.isChecked -> MODO_POKEMON
+                db.rbModoGaming.isChecked -> MODO_GAMING
+                else -> MODO_NORMAL
+            }
+            val modoActual = when {
+                modoTcg -> MODO_POKEMON
+                modoGaming -> MODO_GAMING
+                else -> MODO_NORMAL
+            }
+            if (pedido != modoActual) {
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putBoolean(CLAVE_MODO_TCG, pedidoTcg).apply()
-                // El Modo Pokémon fija la pantalla en horizontal; al salir de él hay que volver a
-                // permitir el giro, o la tablet se queda trabada y no entra al Modo Studio.
-                requestedOrientation = if (pedidoTcg) {
-                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                } else {
+                    .putString(CLAVE_MODO_TRABAJO, pedido)
+                    // Se conserva la bandera vieja: una versión anterior de la app la sigue leyendo.
+                    .putBoolean(CLAVE_MODO_TCG, pedido == MODO_POKEMON)
+                    .apply()
+                // Pokémon y Gaming fijan la pantalla en horizontal; al volver al modo de siempre hay
+                // que permitir el giro, o la tablet se queda trabada y no entra al Modo Studio.
+                requestedOrientation = if (pedido == MODO_NORMAL) {
                     android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER
+                } else {
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 }
                 dialog.dismiss()
-                toast(if (pedidoTcg) "Modo Pokémon TCG" else "Modo Studio")
+                toast(
+                    when (pedido) {
+                        MODO_POKEMON -> "Modo Pokémon TCG"
+                        MODO_GAMING -> "Modo Gaming · pantallas de juego y cámaras"
+                        else -> "Modo Studio"
+                    }
+                )
                 recreate()
                 return@setOnClickListener
             }
@@ -8755,6 +8842,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * Se llama al abrir, al girar la tablet y al terminar una sesión.
      */
     private fun evaluarModoStudio() {
+        // Modo Gaming: es un modo fijo (16:9 horizontal), no depende de cómo esté la tablet.
+        if (modoGaming) {
+            if (!modoStudio) {
+                vertical = false
+                studioVertical = false
+                entrarModoStudio(esGaming = true)
+            }
+            return
+        }
         // El Modo Pokémon TCG tiene su propio diseño y **siempre** va en horizontal: aquí no entra el
         // Modo Studio. Sin este corte, al abrir la app con la tablet vertical el modo se metía un
         // momento en Studio y, al girar, se restauraba el diseño de siempre: el modo quedaba
@@ -8782,13 +8878,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (quiere) entrarModoStudio() else salirModoStudio()
     }
 
-    private fun entrarModoStudio() {
+    private fun entrarModoStudio(esGaming: Boolean = false) {
         val monitor = monitorPrograma ?: return
         modoStudio = true
         // El formato del lienzo se conserva tal cual: `vertical` (9:16) y `studioVertical` (9:16)
         // significan lo mismo, así que se copia, NO se invierte (invertirlo hacía que el formato
         // fuera y viniera en cada giro de la tablet).
-        studioVertical = vertical
+        studioVertical = if (esGaming) false else vertical
         // Lo que está en el lienzo (lo que quedó al aire en el modo de siempre) pasa a PROGRAMA, y
         // el preview recupera lo que tenía antes de salir: así, al girar varias veces, no se copia
         // el programa en el preview.
@@ -8808,8 +8904,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         monitor.requestRender()
         refreshOverlayTiles()
         refreshMediaTiles()
-        L.i("studio", "Modo Studio activo")
-        toast("Modo Studio · preview a la izquierda, programa a la derecha")
+        L.i("studio", if (esGaming) "Modo Gaming activo" else "Modo Studio activo")
+        toast(
+            if (esGaming) "Modo Gaming · pantallas de juego y cámaras · 16:9"
+            else "Modo Studio · preview a la izquierda, programa a la derecha"
+        )
     }
 
     private fun salirModoStudio() {
@@ -9027,9 +9126,23 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         filaMonitores = fila
         // Los monitores se llevan la mayor parte del alto (era 1.2 contra 1 de las tarjetas).
+        // En Gaming la franja de fuentes también tiene que verse completa: además de repartir el
+        // alto, los dos monitores se achican a lo ancho (84 % de la pantalla) para que no se coman
+        // todo el alto con su 16:9.
+        val anchoMonitores = if (modoGaming) {
+            (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        } else {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        }
         cuerpo.addView(
             fila,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.9f)
+            LinearLayout.LayoutParams(
+                anchoMonitores,
+                0,
+                if (modoGaming) 1.45f else 1.9f
+            ).apply {
+                if (modoGaming) gravity = Gravity.CENTER_HORIZONTAL
+            }
         )
 
         // Preview (es el lienzo de siempre: ahí se compone y se edita).
@@ -9098,7 +9211,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         )
 
         // 4) En 16:9 los botones van debajo de los dos monitores, con «Transicionar» en el centro.
-        if (!studioVertical) {
+        // En Gaming esa fila no va: ahí manda la fila de composiciones (que trae su propio ⇄).
+        if (!studioVertical && !modoGaming) {
             val filaBotones = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -9112,6 +9226,17 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 )
             )
             moverBotonesAFila(filaBotones)
+        }
+
+        // 4.b) Modo Gaming: la fila de composiciones del programa, debajo de los monitores.
+        if (modoGaming) {
+            cuerpo.addView(
+                filaComposicionesGaming(),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
 
         // 5) Tarjetas de cámaras, overlays y medios (bajan un poco para dejar crecer los monitores).
@@ -9133,29 +9258,41 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         )
         (b.cajaVideo.parent as? ViewGroup)?.removeView(b.cajaVideo)
-        b.cajaVideo.visibility = if (modoTcg) View.GONE else View.VISIBLE
-        // En Modo Studio los ajustes de imagen van siempre en una fila, en 9:16 y en 16:9: antes
-        // se quedaba el acomodo que traía del otro diseño y al girar la tablet salía a medias.
-        ajustesEnUnaFila()
-        baja.addView(
-            b.cajaVideo,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+        if (modoGaming) {
+            // En Gaming la imagen la manda el juego: los ajustes de imagen no van y le quitarían
+            // alto a la franja de fuentes.
+            b.cajaVideo.visibility = View.GONE
+        } else {
+            b.cajaVideo.visibility = if (modoTcg) View.GONE else View.VISIBLE
+            // En Modo Studio los ajustes de imagen van siempre en una fila, en 9:16 y en 16:9: antes
+            // se quedaba el acomodo que traía del otro diseño y al girar la tablet salía a medias.
+            ajustesEnUnaFila()
+            baja.addView(
+                b.cajaVideo,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             )
-        )
+        }
         // El panel de audio tiene que existir: si se armó el layout antes de montarlo, se monta aquí.
         if (panelAudio == null) montarControlesAudio()
         panelAudio?.let { audio ->
             (audio.parent as? ViewGroup)?.removeView(audio)
             audio.visibility = View.VISIBLE
+            // En Gaming la onda y la leyenda se ocultan: el alto se prefiere para la franja de
+            // fuentes y el vúmetro de la barra de arriba ya dice el nivel.
+            txtAyudaAudio?.visibility = if (modoGaming) View.GONE else View.VISIBLE
             ondaAudio?.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 46.dp
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                if (modoGaming) 0 else 46.dp
             )
+            if (modoGaming) ondaAudio?.visibility = View.GONE
             baja.addView(
                 audio,
                 LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 92.dp
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    if (modoGaming) 50.dp else 92.dp
                 )
             )
             L.i("studio", "studio: panel de audio en la zona de abajo")
@@ -9217,6 +9354,183 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * Los botones de siempre en una fila debajo de los dos monitores, con «Transicionar» justo
      * en el centro (debajo de donde se juntan el preview y el programa).
      */
+    // ================================================================ Modo Gaming
+
+    /** Nombres de las seis composiciones, en el orden de los botones. */
+    private val nombresComposiciones = listOf(
+        "Juego",
+        "Juego + cam",
+        "2 juegos",
+        "2 juegos + cams",
+        "2 cams + juego",
+        "Cámara"
+    )
+
+    /** Fila de botones de composición que se agrega al layout del Modo Gaming. */
+    private fun filaComposicionesGaming(): LinearLayout {
+        val fila = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(8.dp, 3.dp, 8.dp, 3.dp)
+        }
+        nombresComposiciones.forEachIndexed { indice, nombre ->
+            val boton = TextView(this).apply {
+                text = nombre
+                textSize = 11f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
+                setBackgroundResource(R.drawable.bg_chip)
+                setPadding(6.dp, 6.dp, 6.dp, 6.dp)
+                setOnClickListener { aplicarComposicionGaming(indice) }
+            }
+            fila.addView(
+                boton,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = 5.dp
+                }
+            )
+        }
+        // El botón de transición, angosto, al final: sirve para pasar al aire lo que se edite a mano.
+        val transicion = TextView(this).apply {
+            text = "⇄"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF0C0E11.toInt())
+            setBackgroundResource(R.drawable.bg_chip)
+            setBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(
+                    ContextCompat.getColor(this@StudioActivity, R.color.accent)
+                )
+            )
+            setPadding(6.dp, 6.dp, 6.dp, 6.dp)
+            setOnClickListener { transicionar() }
+        }
+        fila.addView(
+            transicion,
+            LinearLayout.LayoutParams(54.dp, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        return fila
+    }
+
+    /** Pantallas y cámaras conectadas, en orden de fuente. */
+    private fun fuentesGaming(): Pair<List<CameraSession>, List<CameraSession>> {
+        val todas = hub.all()
+            .filter { it.state != CamState.CLOSED && it.videoTrack != null }
+            .sortedBy { it.slot }
+        return todas.filter { it.esPantalla } to todas.filter { !it.esPantalla }
+    }
+
+    /**
+     * Aplica una de las seis composiciones al programa.
+     *
+     * Se arma en el **preview** y se pasa al aire con la misma transición que usan los otros modos:
+     * así el cambio se ve suave y, si Jorge quiere retocar algo, lo tiene en el preview. Los
+     * overlays y textos que ya estaban puestos se conservan encima.
+     */
+    private fun aplicarComposicionGaming(cual: Int) {
+        if (!modoStudio) return
+        val (pantallas, camaras) = fuentesGaming()
+        val p1 = pantallas.getOrNull(0)
+        val p2 = pantallas.getOrNull(1)
+        val c1 = camaras.getOrNull(0)
+        val c2 = camaras.getOrNull(1)
+        val faltan = "Conecta un celular primero (compartiendo pantalla o como cámara)"
+        if (pantallas.isEmpty() && camaras.isEmpty()) {
+            toast(faltan)
+            return
+        }
+
+        val escena = Scene(16f / 9f)
+        fun poner(fuente: CameraSession?, rect: RectF): Boolean {
+            if (fuente == null) return false
+            val item = CamItem(escena.nextId(), fuente.slot)
+            item.rect.set(rect)
+            item.label = fuente.name
+            // Las pantallas de juego se encajan completas: recortarlas escondería el HUD del juego.
+            item.encajar = fuente.esPantalla
+            escena.agregar(item)
+            fuente.videoTrack?.let { adjuntar(fuente.slot, it) }
+            return true
+        }
+
+        fun rect(l: Float, t: Float, r: Float, b: Float) = RectF(l, t, r, b)
+
+        when (cual) {
+            // 1) Juego a pantalla completa.
+            0 -> {
+                if (!poner(p1, rect(0f, 0f, 1f, 1f))) {
+                    toast("No hay ninguna pantalla conectada")
+                    return
+                }
+            }
+            // 2) Juego a pantalla completa con la cámara chica en la esquina.
+            1 -> {
+                if (!poner(p1, rect(0f, 0f, 1f, 1f))) {
+                    toast("No hay ninguna pantalla conectada")
+                    return
+                }
+                if (!poner(c1, rect(0.72f, 0.60f, 0.97f, 0.95f))) {
+                    toast("Solo el juego: no hay cámara conectada")
+                }
+            }
+            // 3) Dos juegos lado a lado.
+            2 -> {
+                if (p1 == null || p2 == null) {
+                    toast("Hacen falta dos pantallas conectadas")
+                    return
+                }
+                poner(p1, rect(0f, 0f, 0.5f, 1f))
+                poner(p2, rect(0.5f, 0f, 1f, 1f))
+            }
+            // 4) Dos juegos arriba, cada uno con su cámara abajo.
+            3 -> {
+                if (p1 == null || p2 == null) {
+                    toast("Hacen falta dos pantallas conectadas")
+                    return
+                }
+                poner(p1, rect(0f, 0f, 0.5f, 0.70f))
+                poner(p2, rect(0.5f, 0f, 1f, 0.70f))
+                if (!poner(c1, rect(0.25f, 0.72f, 0.49f, 0.99f))) {
+                    toast("Sin cámaras: quedan los dos juegos")
+                }
+                poner(c2, rect(0.51f, 0.72f, 0.75f, 0.99f))
+            }
+            // 5) Dos cámaras grandes con el juego chico abajo al centro.
+            4 -> {
+                if (c1 == null || c2 == null) {
+                    toast("Hacen falta dos cámaras conectadas")
+                    return
+                }
+                poner(c1, rect(0f, 0f, 0.5f, 0.70f))
+                poner(c2, rect(0.5f, 0f, 1f, 0.70f))
+                if (!poner(p1, rect(0.34f, 0.72f, 0.66f, 0.99f))) {
+                    toast("Sin pantalla: quedan las dos cámaras")
+                }
+            }
+            // 6) Cámara a pantalla completa (presentador o entrevista).
+            5 -> {
+                if (!poner(c1, rect(0f, 0f, 1f, 1f))) {
+                    toast("No hay ninguna cámara conectada")
+                    return
+                }
+            }
+        }
+
+        // Los overlays, textos y medios que ya estaban puestos quedan encima de la composición.
+        b.canvas.scene.items
+            .filter { it is ImageItem || it is MediaItem }
+            .forEach { escena.agregar(it) }
+
+        b.canvas.scene = escena
+        escena.selectedId = null
+        b.canvas.requestRender()
+        monitorPrograma?.requestRender()
+        transicionar()
+        toast("Composición: ${nombresComposiciones[cual]}")
+    }
+
     private fun moverBotonesAFila(filaBotones: LinearLayout) {
         val izquierda = listOf(b.btnLayerA, b.btnLayerB, b.btnPip, b.btnSplit)
         val derecha = listOf(b.btnZoomOut, b.btnZoomIn, b.btnTabletLens)
@@ -12261,6 +12575,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         private const val CLAVE_TRANSICION = "transicion"
         private const val CLAVE_TRANSICION_MS = "transicion_ms"
         private const val CLAVE_MODO_TCG = "modo_tcg"
+
+        /** Modo de trabajo: `normal` (los modos de siempre), `pokemon` o `gaming`. */
+        private const val CLAVE_MODO_TRABAJO = "modo_trabajo"
+        private const val MODO_NORMAL = "normal"
+        private const val MODO_POKEMON = "pokemon"
+        private const val MODO_GAMING = "gaming"
 
         /** Formato del Modo Pokémon: false = 16:9, true = 9:16 vertical (TikTok). */
         private const val CLAVE_TCG_VERTICAL = "tcg_vertical"

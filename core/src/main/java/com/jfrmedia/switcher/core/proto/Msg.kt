@@ -53,6 +53,19 @@ object Proto {
     const val K_MESSAGE = "message"
     const val K_ORIENTATION = "orientation"
     const val K_BLOQUEO = "bloqueo"    // true = la cámara no puede girar (sesión en curso)
+    const val K_FUENTE = "fuente"     // camara | pantalla: qué manda este celular
+    const val K_AUDIO_PORT = "audioPort" // puerto donde la tablet recibe el audio del juego
+    const val K_AUDIO = "audio"       // true = el celular manda el sonido del juego
+    const val K_CODEC = "codec"       // aac
+    const val K_CSD = "csd"           // configuración del AAC en base64
+
+    // ---- Fuentes de video que puede mandar un celular ----
+    const val FUENTE_CAMARA = "camara"
+    const val FUENTE_PANTALLA = "pantalla"
+
+    // ---- Canal de audio del juego (TCP aparte, binario) ----
+    /** Primer mensaje del canal de audio: JSON con rate, ch y csd (config del AAC). */
+    const val AUDIO_HELLO = "audio_hello"
 
     // ---- Acciones de CMD ----
     const val A_START = "start"
@@ -67,6 +80,8 @@ object Proto {
     /** Congela la rotación del celular mientras el switcher graba o transmite. */
     const val A_BLOQUEO = "bloqueo"
     const val A_PROGRAM = "program"
+    /** Encender o apagar el envío del sonido del juego (`audio`: true/false). */
+    const val A_AUDIO = "audio"
 }
 
 /** Envoltorio ligero e inmutable de un mensaje JSON. */

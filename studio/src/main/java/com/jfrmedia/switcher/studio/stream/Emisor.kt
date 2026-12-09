@@ -166,6 +166,8 @@ class Emisor(
     private fun procesarAudio(pcm: ByteArray) {
         if (silencio) {
             java.util.Arrays.fill(pcm, 0.toByte())
+            // El sonido del juego no depende del micrófono: sigue saliendo al aire.
+            com.jfrmedia.switcher.studio.audio.AudioJuegoMix.mezclar(pcm, pcm.size)
             nivel = 0f
             return
         }
@@ -184,6 +186,8 @@ class Emisor(
                 i += 2
             }
         }
+        // Se suma el sonido que los celulares mandan del juego (si hay alguno).
+        com.jfrmedia.switcher.studio.audio.AudioJuegoMix.mezclar(pcm, bytes)
         // Nivel aproximado (pico del bloque).
         var pico = 0
         var i = 0

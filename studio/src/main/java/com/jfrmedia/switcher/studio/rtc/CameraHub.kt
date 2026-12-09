@@ -20,6 +20,10 @@ class CameraHub {
     @Volatile
     var vertical: Boolean = false
 
+    /** Puerto donde la tablet recibe el sonido del juego (0 = apagado). Va en la bienvenida. */
+    @Volatile
+    var audioPort: Int = 0
+
     /**
      * Hay grabación o transmisión en curso: las cámaras **congelan su rotación** para que el
      * formato no cambie a media sesión. Se manda al empezar y al terminar.

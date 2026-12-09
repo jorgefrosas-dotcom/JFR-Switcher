@@ -12,6 +12,16 @@
 verdad al grabar y al transmitir, captura a 48 kHz y dos canales mezclados a mono».
 Notas completas en `docs/NOTAS-0.4.1.md`.
 
-## Sin publicar
+## Sin publicar — 0.5.0 (compilada el 9/12/2026, sin subir)
 
-_(vacío: lo último salió en la 0.4.1)_
+- **Modo Gaming** (Ajustes → Modo de trabajo): tercera forma de trabajo, 16:9 fijo, con PREVIEW y
+  PROGRAMA y **seis composiciones** (juego, juego + cámara, dos juegos, dos juegos con sus cámaras,
+  dos cámaras + juego, cámara completa). No toca el Modo Studio ni el Modo Pokémon.
+- **Compartir la pantalla del celular** desde JFR Camera: botón de fuente con **Cámara**,
+  **Pantalla** y **Pantalla + cám** (pantalla y cámara frontal a la vez, como dos fuentes).
+- **Sonido del juego**: el celular manda su audio interno (AAC 48 kHz) por un canal aparte y la
+  tablet lo mezcla con el micrófono al grabar y al transmitir.
+- **Arreglo de protocolo:** la tablet ya no manda comandos antes del saludo de bienvenida (rompía
+  el enlace nuevo de pantalla).
+- Notas completas en `docs/NOTAS-0.5.0.md`. Pendiente de probar con los celulares reales y un
+  juego de verdad.

@@ -1,11 +1,14 @@
 package com.jfrmedia.switcher.cam
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -29,6 +32,9 @@ import com.jfrmedia.switcher.core.upd.Actualizaciones
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
+/** Qué manda este celular al switcher. */
+enum class Fuente { CAMARA, PANTALLA, PANTALLA_CAMARA }
+
 /**
  * Pantalla única de la app de cámara (celular en horizontal).
  *
@@ -38,7 +44,15 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
 
     private lateinit var binding: ActivityCameraBinding
     private lateinit var motor: CamEngine
+    private lateinit var pantalla: PantallaEngine
     private lateinit var prefs: SharedPreferences
+
+    /** Qué manda este celular: cámara (como siempre), pantalla del juego, o las dos. */
+    private var fuente: Fuente = Fuente.CAMARA
+
+    /** Dirección pendiente mientras Jorge autoriza el permiso de pantalla. */
+    private var ipPendiente = ""
+    private var puertoPendiente = Proto.DEFAULT_PORT
 
     private var permisoCamara = false
 
@@ -96,6 +110,32 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
             conectar()
         }
 
+    /**
+     * Permiso de pantalla. Android devuelve un «vale» (Intent) que **solo se puede canjear una
+     * vez**; se le entrega al [ProyeccionServicio], que se pone en primer plano y recién entonces
+     * crea la proyección (Android 14 exige ese orden).
+     */
+    private val pedirPantalla =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { resultado ->
+            val datos = resultado.data
+            if (resultado.resultCode == Activity.RESULT_OK && datos != null) {
+                ProyeccionServicio.alListo = { proyeccion -> arrancarPantalla(proyeccion) }
+                ProyeccionServicio.alDetener = {
+                    runOnUiThread {
+                        detenerTodo(getString(R.string.pantalla_detener))
+                    }
+                }
+                ProyeccionServicio.iniciar(
+                    this,
+                    datos,
+                    conCamara = fuente == Fuente.PANTALLA_CAMARA,
+                    conAudio = true
+                )
+            } else {
+                mostrarEstado(EstadoEnlace.ERROR, getString(R.string.pantalla_sin_permiso))
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityCameraBinding.inflate(layoutInflater)
@@ -116,10 +156,20 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         motor = CamEngine(this, this)
         motor.adjuntarPreview(binding.preview)
+        pantalla = PantallaEngine(this, escuchaPantalla)
+        pantalla.alCancelarProyeccion = {
+            runOnUiThread { detenerTodo(getString(R.string.pantalla_detener)) }
+        }
+        fuente = when (prefs.getString(CLAVE_FUENTE, null)) {
+            FUENTE_PANTALLA -> Fuente.PANTALLA
+            FUENTE_PANTALLA_CAMARA -> Fuente.PANTALLA_CAMARA
+            else -> Fuente.CAMARA
+        }
         // FIT = se ve el cuadro completo de la cámara (sin recortes); el resto se ve en negro.
         binding.preview.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
 
         prepararControles()
+        actualizarBotonFuente()
         mostrarAjustes(motor.ajustes)
         mostrarEstado(EstadoEnlace.SIN_CONECTAR, "")
         consultarPermiso()
@@ -207,6 +257,11 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
             }
             motor.liberar()
         }
+        if (::pantalla.isInitialized) {
+            pantalla.liberar()
+            ProyeccionServicio.detener(this)
+            ProyeccionServicio.olvidar()
+        }
         super.onDestroy()
     }
 
@@ -217,6 +272,7 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     private fun prepararControles() {
         binding.btnConectar.setOnClickListener { conectarODesconectar() }
         binding.btnQr.setOnClickListener { escanearQrConPermiso() }
+        binding.btnFuente.setOnClickListener { elegirFuente() }
 
         binding.campoIp.setOnEditorActionListener { _, accion, _ ->
             if (accion == EditorInfo.IME_ACTION_GO || accion == EditorInfo.IME_ACTION_DONE) {
@@ -233,22 +289,18 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     }
 
     private fun conectarODesconectar() {
-        val conectado = motor.estado == EstadoEnlace.CONECTADA ||
-            motor.estado == EstadoEnlace.CONECTANDO
-        if (conectado) {
-            motor.desconectar()
-            mostrarEstado(EstadoEnlace.SIN_CONECTAR, "")
+        if (hayEnlace()) {
+            detenerTodo("")
             return
         }
         conectar()
     }
 
+    private fun hayEnlace(): Boolean =
+        motor.estado == EstadoEnlace.CONECTADA || motor.estado == EstadoEnlace.CONECTANDO ||
+            pantalla.estado == EstadoEnlace.CONECTADA || pantalla.estado == EstadoEnlace.CONECTANDO
+
     private fun conectar() {
-        if (!permisoCamara) {
-            conectarAlConceder = true
-            solicitudCamara.launch(Manifest.permission.CAMERA)
-            return
-        }
         val texto = binding.campoIp.text?.toString()?.trim().orEmpty()
         // El campo acepta «192.168.1.7», «192.168.1.7:8788» o el enlace completo del QR.
         val ip = QrLink.ipDe(texto)
@@ -260,7 +312,103 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         // Se recuerda la última dirección usada para no teclearla en cada evento.
         prefs.edit().putString(CLAVE_IP, texto).apply()
         ocultarTeclado()
-        motor.conectar(ip, puerto)
+
+        // La cámara siempre necesita su permiso; la pantalla sola, no.
+        if ((fuente == Fuente.CAMARA || fuente == Fuente.PANTALLA_CAMARA) && !permisoCamara) {
+            conectarAlConceder = true
+            solicitudCamara.launch(Manifest.permission.CAMERA)
+            return
+        }
+        if (fuente == Fuente.CAMARA) {
+            motor.conectar(ip, puerto)
+            return
+        }
+        ipPendiente = ip
+        puertoPendiente = puerto
+        val gestor = getSystemService(MediaProjectionManager::class.java)
+        pedirPantalla.launch(gestor.createScreenCaptureIntent())
+    }
+
+    /** Con el permiso de pantalla ya creado: se encienden los motores que toquen. */
+    private fun arrancarPantalla(proyeccion: MediaProjection) {
+        if (fuente == Fuente.PANTALLA_CAMARA && permisoCamara) {
+            motor.conectar(ipPendiente, puertoPendiente)
+        }
+        pantalla.conectar(ipPendiente, puertoPendiente, proyeccion)
+    }
+
+    /** Corte total: motores, servicio y pantalla. [motivo] se muestra en el chip de estado. */
+    private fun detenerTodo(motivo: String) {
+        runCatching { pantalla.desconectar() }
+        runCatching { motor.desconectar() }
+        ProyeccionServicio.detener(this)
+        ProyeccionServicio.olvidar()
+        mostrarEstado(EstadoEnlace.SIN_CONECTAR, motivo)
+    }
+
+    /** Elige qué manda el celular. Con enlace abierto, primero se corta. */
+    private fun elegirFuente() {
+        val actual = when (fuente) {
+            Fuente.CAMARA -> 0
+            Fuente.PANTALLA -> 1
+            Fuente.PANTALLA_CAMARA -> 2
+        }
+        // Se arma la lista con el punto en la opción activa: con `setItems` el cuadro sí muestra
+        // las tres opciones en cualquier versión de Android (con `setSingleChoiceItems` la lista
+        // salía vacía en esta tablet).
+        val base = arrayOf(
+            getString(R.string.fuente_camara),
+            getString(R.string.fuente_pantalla),
+            getString(R.string.fuente_pantalla_camara)
+        )
+        val opciones = base.mapIndexed { i, texto -> if (i == actual) "● $texto" else "○ $texto" }
+            .toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.fuente_titulo)
+            // Sin `setMessage`: en este cuadro el mensaje y la lista no caben juntos y Android se
+            // queda con el mensaje, dejando la lista vacía (pasó en la tablet, 9/12/2026).
+            .setItems(opciones) { _, cual ->
+                val nueva = when (cual) {
+                    1 -> Fuente.PANTALLA
+                    2 -> Fuente.PANTALLA_CAMARA
+                    else -> Fuente.CAMARA
+                }
+                if (nueva == fuente) return@setItems
+                if (hayEnlace()) detenerTodo("Fuente cambiada: vuelve a conectar")
+                fuente = nueva
+                prefs.edit()
+                    .putString(
+                        CLAVE_FUENTE,
+                        when (nueva) {
+                            Fuente.CAMARA -> FUENTE_CAMARA
+                            Fuente.PANTALLA -> FUENTE_PANTALLA
+                            Fuente.PANTALLA_CAMARA -> FUENTE_PANTALLA_CAMARA
+                        }
+                    )
+                    .apply()
+                actualizarBotonFuente()
+            }
+            .setNegativeButton(R.string.cancelar, null)
+            .show()
+    }
+
+    private fun actualizarBotonFuente() {
+        binding.btnFuente.text = when (fuente) {
+            Fuente.CAMARA -> getString(R.string.fuente_camara)
+            Fuente.PANTALLA -> getString(R.string.fuente_pantalla)
+            Fuente.PANTALLA_CAMARA -> getString(R.string.fuente_pantalla_camara)
+        }
+        // La linterna y el volteo no aplican cuando se comparte la pantalla (el juego manda).
+        val camaraActiva = fuente != Fuente.PANTALLA
+        binding.btnVoltear.isEnabled = camaraActiva && motor.estado == EstadoEnlace.CONECTADA
+        binding.btnLinterna.isEnabled =
+            camaraActiva && motor.estado == EstadoEnlace.CONECTADA && motor.hayLinterna()
+        binding.preview.visibility = if (camaraActiva) View.VISIBLE else View.INVISIBLE
+        binding.txtInstrucciones.text = if (camaraActiva) {
+            getString(R.string.instrucciones)
+        } else {
+            "1. Conecta esta pantalla a la tablet.\n2. Abre el juego: lo que se ve se va al switcher.\n3. Vuelve a esta app cuando quieras cortar."
+        }
     }
 
     /** Abre el lector de QR; si falta el permiso de cámara, lo pide primero. */
@@ -317,6 +465,31 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     // Callbacks del motor
     // =====================================================================
 
+    /** Lo que reporta el motor de pantalla (compartir el juego). */
+    private val escuchaPantalla = object : PantallaEngine.Escucha {
+        override fun onEstado(estado: EstadoEnlace, mensaje: String) {
+            runOnUiThread {
+                if (fuente == Fuente.CAMARA) return@runOnUiThread
+                mostrarEstado(estado, mensaje)
+                conectada = estado == EstadoEnlace.CONECTADA
+            }
+        }
+
+        override fun onVivo(enVivo: Boolean) {
+            runOnUiThread { if (fuente != Fuente.CAMARA) mostrarVivo(enVivo) }
+        }
+
+        override fun onAlAire(enAire: Boolean) {
+            runOnUiThread { pintarAlAire(enAire) }
+        }
+
+        override fun onSonido(activo: Boolean) {
+            runOnUiThread {
+                if (activo) Toast.makeText(this@CameraActivity, R.string.audio_juego, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onEstado(estado: EstadoEnlace, mensaje: String) {
         runOnUiThread {
             mostrarEstado(estado, mensaje)
@@ -333,16 +506,18 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
 
     /** El switcher avisa si esta cámara está en el visor. */
     override fun onAlAire(enAire: Boolean) {
-        runOnUiThread {
-            val chip = findViewById<TextView>(R.id.chipAlAire) ?: return@runOnUiThread
-            chip.text = if (enAire) "AL AIRE" else "FUERA DE AIRE"
-            chip.setTextColor(
-                if (enAire) 0xFF0C0E11.toInt() else 0xFF9AA4B2.toInt()
-            )
-            chip.setBackgroundResource(
-                if (enAire) R.drawable.bg_badge_aire else R.drawable.bg_chip
-            )
-        }
+        runOnUiThread { pintarAlAire(enAire) }
+    }
+
+    private fun pintarAlAire(enAire: Boolean) {
+        val chip = findViewById<TextView>(R.id.chipAlAire) ?: return
+        chip.text = if (enAire) "AL AIRE" else "FUERA DE AIRE"
+        chip.setTextColor(
+            if (enAire) 0xFF0C0E11.toInt() else 0xFF9AA4B2.toInt()
+        )
+        chip.setBackgroundResource(
+            if (enAire) R.drawable.bg_badge_aire else R.drawable.bg_chip
+        )
     }
 
     override fun onAjustes(ajustes: AjustesCamara) {
@@ -408,13 +583,19 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     // =====================================================================
 
     private fun mostrarEstado(estado: EstadoEnlace, mensaje: String) {
+        val conPantalla = fuente != Fuente.CAMARA
         val texto = when (estado) {
             EstadoEnlace.SIN_CONECTAR ->
                 mensaje.ifBlank { getString(R.string.estado_sin_conectar) }
 
             EstadoEnlace.CONECTANDO -> getString(R.string.estado_conectando)
 
-            EstadoEnlace.CONECTADA -> getString(R.string.estado_camara, motor.indiceCamara)
+            EstadoEnlace.CONECTADA -> when {
+                !conPantalla -> getString(R.string.estado_camara, motor.indiceCamara)
+                fuente == Fuente.PANTALLA_CAMARA &&
+                    motor.estado == EstadoEnlace.CONECTADA -> getString(R.string.estado_pantalla_camara)
+                else -> getString(R.string.estado_pantalla)
+            }
 
             EstadoEnlace.ERROR ->
                 mensaje.ifBlank { getString(R.string.estado_error) }
@@ -434,8 +615,9 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         val enCurso = conectado || estado == EstadoEnlace.CONECTANDO
         binding.btnConectar.text =
             getString(if (enCurso) R.string.desconectar else R.string.conectar)
-        binding.btnVoltear.isEnabled = conectado
-        binding.btnLinterna.isEnabled = conectado && motor.hayLinterna()
+        binding.btnVoltear.isEnabled = conectado && fuente != Fuente.PANTALLA
+        binding.btnLinterna.isEnabled =
+            conectado && fuente != Fuente.PANTALLA && motor.hayLinterna()
 
         // Sin enlace no hay video: se muestran las instrucciones.
         binding.overlayInstrucciones.visibility = if (conectado) View.GONE else View.VISIBLE
@@ -488,5 +670,9 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     private companion object {
         const val PREFS = "jfr_cam"
         const val CLAVE_IP = "ultima_ip"
+        const val CLAVE_FUENTE = "fuente"
+        const val FUENTE_CAMARA = "camara"
+        const val FUENTE_PANTALLA = "pantalla"
+        const val FUENTE_PANTALLA_CAMARA = "pantalla_camara"
     }
 }

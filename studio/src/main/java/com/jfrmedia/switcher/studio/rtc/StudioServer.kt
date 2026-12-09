@@ -60,6 +60,7 @@ class StudioServer(private val hub: CameraHub) {
                 client.soTimeout = 0
                 val framed = FramedSocket(client)
                 val free = hub.freeSlot()
+                L.i("server", "entrada de ${client.inetAddress?.hostAddress} · hueco $free")
                 if (free == null) {
                     framed.send(
                         Msg.builder(Proto.REJECT)

@@ -14,6 +14,18 @@
     <string name="estado_conectando">Conectando…</string>
     <string name="estado_error">Error</string>
     <string name="estado_camara">Cámara %1$d</string>
+    <string name="estado_pantalla">Pantalla</string>
+    <string name="estado_pantalla_camara">Pantalla + cámara</string>
+
+    <!-- Qué manda el celular -->
+    <string name="fuente_camara">Cámara</string>
+    <string name="fuente_pantalla">Pantalla</string>
+    <string name="fuente_pantalla_camara">Pantalla + cám</string>
+    <string name="fuente_titulo">Qué manda este celular</string>
+    <string name="fuente_ayuda">Cámara: como siempre. Pantalla: comparte el juego. Pantalla + cám: el juego y además la cámara frontal.</string>
+    <string name="pantalla_sin_permiso">Sin permiso de pantalla no se puede compartir el juego</string>
+    <string name="pantalla_detener">Compartir pantalla detenido</string>
+    <string name="audio_juego">Sonido del juego activo</string>
 
     <!-- Barra inferior -->
     <string name="voltear">Voltear</string>
@@ -28,7 +40,7 @@
 
     <!-- Instrucciones y permisos -->
     <string name="instrucciones">1. En la tablet abre JFR Switcher Multicam.\n2. Toca QR y apunta al código (o escribe la IP).\n3. Toca Conectar.</string>
-    <string name="nota_audio">Esta app solo envía video; el audio lo graba la tablet.</string>
+    <string name="nota_audio">Esta app manda video; el micrófono lo graba la tablet. Si compartes la pantalla, el sonido del juego también viaja y se mezcla en la tablet.</string>
     <string name="sin_permiso_camara">Sin permiso de cámara</string>
     <string name="permiso_camara_explicacion">JFR Camera necesita la cámara para transmitir video. Actívala en los ajustes del sistema.</string>
 </resources>

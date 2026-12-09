@@ -83,6 +83,16 @@
             android:layout_marginStart="6dp"
             android:text="@string/conectar" />
 
+        <!-- Qué manda este celular: su cámara, su pantalla (juego) o la pantalla + cámara frontal. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFuente"
+            style="@style/Widget.JfrCam.BotonMini"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:contentDescription="Elegir qué manda este celular: cámara o pantalla"
+            android:text="@string/fuente_camara" />
+
         <TextView
             android:id="@+id/chipEstado"
             android:layout_width="wrap_content"

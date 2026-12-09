@@ -281,6 +281,10 @@ class FrameBridge(private val slot: Int, private val view: CompositorView) : Vid
     fun take(): VideoFrame? = pending.getAndSet(0, null)
 
     fun attach(track: VideoTrack?) {
+        // Se quita antes de volver a enganchar: si la misma pista se engancha dos veces (al
+        // aplicar una composición, por ejemplo), WebRTC entregaría cada cuadro dos veces y el
+        // monitor de programa se pondría al doble de trabajo.
+        track?.removeSink(this)
         track?.addSink(this)
     }
 

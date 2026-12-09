@@ -46,6 +46,15 @@
                 android:text="Modo Pokémon TCG — 4 cámaras, 16:9 o 9:16 vertical"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
+
+            <RadioButton
+                android:id="@+id/rbModoGaming"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:buttonTint="@color/accent"
+                android:text="Modo Gaming — pantallas de juego + cámaras, 16:9"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
         </RadioGroup>
 
         <TextView
@@ -54,6 +63,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="En Pokémon TCG se ocultan plantillas, transiciones y los ajustes de imagen, y el banner del torneo se graba dentro del video. El chip 9:16 / 16:9 cambia el formato del modo: 9:16 vertical sirve para TikTok y también para YouTube y Facebook verticales."
+            android:textColor="@color/text_dim" />
+
+        <TextView
+            style="@style/Txt.Micro"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="En Modo Gaming los celulares pueden mandar su cámara o la pantalla del juego (y la cámara frontal a la vez). El programa va siempre en 16:9 y tiene seis composiciones rápidas; el sonido del juego entra mezclado con el micrófono."
             android:textColor="@color/text_dim" />
 
         <TextView

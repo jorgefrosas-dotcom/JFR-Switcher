@@ -44,6 +44,15 @@ class CameraSession(
     var muted: Boolean = false
     var facing: String = "back"
 
+    /**
+     * true = este celular manda la **pantalla del juego** (Modo Gaming), no su cámara.
+     * Lo dice en el saludo (`fuente = pantalla`); el video es el mismo, solo cambia lo que
+     * significa y cómo se etiqueta en la pantalla.
+     */
+    @Volatile
+    var esPantalla: Boolean = false
+        private set
+
     /** Rotación real que reporta el celular para sus cuadros (0/90/180/270). */
     @Volatile
     var rotacion: Int = 0
@@ -58,6 +67,14 @@ class CameraSession(
     private var pc: PeerConnection? = null
     private val pendingRemoteCandidates = ArrayList<IceCandidate>()
     @Volatile private var remoteDescriptionSet = false
+
+    /**
+     * El saludo ya se envió. Antes de eso **no** se puede mandar nada más: el celular espera el
+     * `welcome` como primer mensaje y, si llega un `cmd` primero, lo rechaza y cierra el enlace
+     * (pasó con la pantalla del Modo Gaming, 9/12/2026).
+     */
+    @Volatile
+    private var bienvenidaEnviada = false
 
     /** Se llama cuando cambia algo visible (estado, nombre, métricas). */
     private fun changed() = hub.notifyChanged()
@@ -78,14 +95,21 @@ class CameraSession(
 
         name = hello.str(Proto.K_NAME, "").ifEmpty { "Cámara ${slot + 1}" }
         model = hello.str(Proto.K_MODEL, "")
+        esPantalla = hello.str(Proto.K_FUENTE, "") == Proto.FUENTE_PANTALLA
+        if (esPantalla && !name.contains("pantalla", ignoreCase = true)) {
+            name = "$name · pantalla"
+        }
         changed()
 
         val welcome = Msg.builder(Proto.WELCOME)
             .put(Proto.K_INDEX, slot + 1)
             .put(Proto.K_VERSION, Proto.VERSION)
             .put(Proto.K_NAME, Net.deviceLabel())
+            // Puerto del canal de audio del juego (0 = esta tablet no lo tiene abierto).
+            .put(Proto.K_AUDIO_PORT, hub.audioPort)
             .build()
         socket.send(welcome)
+        bienvenidaEnviada = true
         state = CamState.CONNECTED
         changed()
 
@@ -221,6 +245,7 @@ class CameraSession(
 
     /** Avisa al celular si su cámara está en el visor (se muestra en la app). */
     fun enviarPrograma(enAire: Boolean) {
+        if (!bienvenidaEnviada) return
         if (enAireEnviado == enAire) return
         enAireEnviado = enAire
         sendCmd(
@@ -242,6 +267,7 @@ class CameraSession(
 
     /** Avisa al celular si su cuadro va vertical u horizontal (bloquea su orientación). */
     fun enviarOrientacion() {
+        if (!bienvenidaEnviada) return
         val vertical = verticalPropio ?: hub.vertical
         sendCmd(
             Msg.builder(Proto.CMD)
@@ -253,6 +279,7 @@ class CameraSession(
 
     /** Congela (o suelta) la rotación del celular: se usa al empezar y terminar una sesión. */
     fun enviarBloqueoRotacion() {
+        if (!bienvenidaEnviada) return
         sendCmd(
             Msg.builder(Proto.CMD)
                 .put(Proto.K_ACTION, Proto.A_BLOQUEO)
