@@ -1178,6 +1178,36 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         )
     }
 
+    /**
+     * Las **pantallas de juego** entran completas en su recuadro, nunca recortadas.
+     *
+     * Un celular casi nunca tiene la misma proporción que el lienzo 16:9 (el POCO, por ejemplo,
+     * es más alargado). Recortar para llenar escondía el HUD del juego; con `encajar` la imagen se
+     * achica hasta caber y quedan franjas si sobra (Jorge, 9/12/2026).
+     *
+     * Se hace aquí, en el refresco, para que valga por cualquier camino: composición, tocar la
+     * tarjeta, pantalla partida o una plantilla.
+     */
+    private fun ajustarEncajePantallas() {
+        val escenas = LinkedHashSet<Scene>()
+        escenas.add(b.canvas.scene)
+        monitorPrograma?.scene?.let { escenas.add(it) }
+        var cambio = false
+        escenas.forEach { escena ->
+            escena.cams().forEach { item ->
+                if (hub.session(item.slot)?.esPantalla == true && !item.encajar) {
+                    item.encajar = true
+                    escena.touch()
+                    cambio = true
+                }
+            }
+        }
+        if (cambio) {
+            runCatching { b.canvas.requestRender() }
+            runCatching { monitorPrograma?.requestRender() }
+        }
+    }
+
     private fun refreshUi() {
         tiles.forEachIndexed { index, tile ->
             val session = hub.session(index)
@@ -1211,6 +1241,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 View.GONE
             }
         updatePairingLabels()
+        // Que la pantalla de un celular nunca se recorte en el programa (pasa en cada refresco).
+        ajustarEncajePantallas()
     }
 
     /**

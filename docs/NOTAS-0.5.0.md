@@ -82,6 +82,17 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
   proyección en `null`, servicio detenido) y siguió respondiendo; con el botón **Desconectar** de la
   app, lo mismo. Sin ANR nuevos.
 
+## Ajuste del 9/12 (tarde): pantalla completa sin recortes y programa en 1080
+
+- **Lo pidió Jorge:** el programa a **1080** y la imagen del POCO **completa, sin deformarse** (le
+  salía cortada porque el celular es más alargado que el lienzo 16:9).
+- **Arreglo:** toda fuente que sea **pantalla de juego** se dibuja **encajada** (se achica hasta
+  caber y quedan franjas si sobra), nunca recortada. Se aplica en cada refresco, así vale por
+  cualquier camino: composición, tocar la tarjeta, pantalla partida o plantilla.
+- **Programa en 1080:** la tablet quedó con **Resolución de grabación 1080p**; una grabación de
+  prueba salió **1920×1080** (9.11 s, con audio).
+- La **transmisión** sigue en 720p; se cambia en Ajustes si algún día quiere 1080p al aire.
+
 ## Lo que falta probar
 
 - Un **juego real** en el POCO y en el S20+ (que el juego se vea y suene como debe; el camino del
