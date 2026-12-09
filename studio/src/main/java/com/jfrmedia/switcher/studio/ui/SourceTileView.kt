@@ -306,6 +306,7 @@ class SourceTileView @JvmOverloads constructor(
         txtName.text = nombreFijo ?: "Cámara ${slotIndex + 1}"
         estado("Sin conectar", false)
         txtBadge.visibility = View.GONE
+        chipPantalla?.visibility = View.GONE
         setBackgroundResource(R.drawable.bg_tile)
     }
 
@@ -317,6 +318,44 @@ class SourceTileView @JvmOverloads constructor(
             txtBadge.text = layer.toString()
         }
         refreshBorder()
+    }
+
+    /** Etiqueta que distingue una **pantalla de juego** de una cámara en la parrilla. */
+    private var chipPantalla: TextView? = null
+
+    /**
+     * Marca la tarjeta con «PANTALLA» cuando el celular está compartiendo el juego.
+     *
+     * Importante en Modo Gaming: el mismo celular puede mandar su cámara y su pantalla a la vez, y
+     * los dos nombres se parecen; sin esta marca no se sabe cuál es cuál (Jorge, 9/12/2026).
+     */
+    fun marcarPantalla(activa: Boolean) {
+        if (!activa) {
+            chipPantalla?.visibility = View.GONE
+            return
+        }
+        val chip = chipPantalla ?: run {
+            val nuevo = TextView(context).apply {
+                text = "PANTALLA"
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 8f)
+                setTextColor(0xFF0C0E11.toInt())
+                setPadding(dp(5f), dp(1f), dp(5f), dp(1f))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFFF26B21.toInt())
+                    cornerRadius = dp(8f).toFloat()
+                }
+            }
+            val p = android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            p.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            p.setMargins(dp(6f), dp(6f), 0, 0)
+            addView(nuevo, p)
+            chipPantalla = nuevo
+            nuevo
+        }
+        chip.visibility = View.VISIBLE
     }
 
     /**

@@ -1187,6 +1187,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 tile.clearSession()
             } else {
                 tile.refreshInfo(session)
+                // En Modo Gaming un mismo celular puede mandar cámara y pantalla: la marca dice
+                // cuál es cuál de un vistazo.
+                tile.marcarPantalla(session.esPantalla)
                 // La rotación se vuelve a aplicar aquí: al rehacer la parrilla (cambio de
                 // formato) las tarjetas nuevas nacen sin girar y el celular no la reporta otra vez.
                 tile.fijarRotacion(session.rotacion)

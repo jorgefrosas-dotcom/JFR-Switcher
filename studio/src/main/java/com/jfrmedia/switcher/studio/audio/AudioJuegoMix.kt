@@ -51,6 +51,9 @@ object AudioJuegoMix {
 
     private var ultimoAviso = 0L
 
+    /** Pico más alto visto desde el último aviso (para saber si el juego suena de verdad). */
+    private var picoAviso = 0
+
     fun conectar() {
         synchronized(candado) { fuentes++ }
     }
@@ -77,7 +80,6 @@ object AudioJuegoMix {
         if (bytes <= 0) return
         synchronized(candado) {
             var restantes = bytes
-            var i = 0
             if (restantes > CAPACIDAD - disponibles) {
                 // Se llenó: se descarta lo que sobra del bloque nuevo.
                 perdidos += (restantes - (CAPACIDAD - disponibles)).toLong()
@@ -85,10 +87,19 @@ object AudioJuegoMix {
             }
             // Pares completos (16 bits).
             restantes -= restantes % 2
+            var i = 0
             while (i < restantes) {
                 buffer[escritura] = pcm[i]
                 escritura = (escritura + 1) % CAPACIDAD
                 i++
+            }
+            // Pico del bloque para el diagnóstico (16 bits little endian).
+            var j = 0
+            while (j + 1 < restantes) {
+                val s = ((pcm[j + 1].toInt() shl 8) or (pcm[j].toInt() and 0xFF)).toShort().toInt()
+                val abs = if (s < 0) -s else s
+                if (abs > picoAviso) picoAviso = abs
+                j += 2
             }
             disponibles += restantes
             recibidos += restantes.toLong()
@@ -116,8 +127,10 @@ object AudioJuegoMix {
         com.jfrmedia.switcher.core.util.L.i(
             "juego",
             "audio del juego: ${ms(recibidos)} ms recibidos · " +
-                "${ms(perdidos)} ms perdidos · ${ms(disponibles.toLong())} ms en cola"
+                "${ms(perdidos)} ms perdidos · ${ms(disponibles.toLong())} ms en cola · " +
+                "pico ${picoAviso}"
         )
+        picoAviso = 0
     }
 
     /**

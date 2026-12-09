@@ -73,6 +73,21 @@ class PantallaCaptura(
                         vivo = false
                         hiloPrincipal.post { alCancelar?.invoke() }
                     }
+
+                    /**
+                     * Android 14+ avisa cuando el contenido cambia de forma: pasa cuando el usuario
+                     * elige **compartir una sola app** (el aviso nuevo de Android 15/16/17) y esa
+                     * app no tiene la misma proporción que la pantalla. Se ajusta el espejo para
+                     * que no salga con franjas negras.
+                     */
+                    override fun onCapturedContentResize(width: Int, height: Int) {
+                        if (width <= 0 || height <= 0) return
+                        // Se mantiene el máximo de 1280 de ancho, conservando la proporción.
+                        val escala = minOf(1280f / width, 1f)
+                        val w = (((width * escala).toInt()) / 2) * 2
+                        val h = (((height * escala).toInt()) / 2) * 2
+                        cambiarCaptureFormat(w.coerceAtLeast(2), h.coerceAtLeast(2))
+                    }
                 },
                 hiloPrincipal
             )
@@ -147,6 +162,11 @@ class PantallaCaptura(
             helper?.setTextureSize(width, height)
             L.i(TAG, "pantalla redimensionada a ${width}x$height")
         }
+    }
+
+    /** Atajo para el aviso de Android de que el contenido cambió de forma. */
+    private fun cambiarCaptureFormat(width: Int, height: Int) {
+        changeCaptureFormat(width, height, fps)
     }
 
     override fun dispose() {
