@@ -53,6 +53,10 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
 - **Con el S20+ de verdad (Android 13):** compartió su pantalla al switcher; la tablet recibió la
   imagen (1280×630) y el **audio del juego al ritmo correcto**, y se grabó un clip de 26.31 s con
   video 1280×720 (29.6 fps) y **pista de audio de 26.22 s** en el mismo archivo.
+- **Contenido del audio comprobado:** con música reproduciéndose en el equipo que comparte la
+  pantalla, el medidor del mezclador pasó de **pico 0 a 19 663** y la grabación de esa prueba salió
+  de **38.97 s con video 1280×720 (29.5 fps) y audio 38.91 s**. Es decir, el sonido entra, se
+  decodifica, se mezcla y queda en el archivo.
 
 ## Ojo con el aviso de pantalla según el Android
 
@@ -62,9 +66,11 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
   **compartir una sola app**. Para jugar hay que elegir **toda la pantalla** (o la app del juego si
   se quiere compartir solo esa). Si se elige una app, solo se ve esa app.
 
-## Lo que falta probar (con los celulares de verdad)
+## Lo que falta probar
 
-- Un **juego real** en el POCO y en el S20+: color de la pantalla y **contenido** del sonido del
-  juego en la tablet (aquí el S20+ no estaba reproduciendo audio, así que la pista salió en
-  silencio aunque el canal funciona al ritmo correcto).
-- Un **directo de Gaming completo** con las dos fuentes y el audio mezclado.
+- Un **juego real** en el POCO y en el S20+ (que el juego se vea y suene como debe; el camino del
+  audio ya quedó probado con música).
+- Un **directo de Gaming completo** con las dos fuentes y el audio mezclado (lo único que no se
+  puede probar sin un servidor RTMP).
+- Las composiciones de **dos juegos** y **dos cámaras** necesitan dos fuentes reales conectadas a la
+  vez; las de una fuente y juego + cámara ya se probaron.
