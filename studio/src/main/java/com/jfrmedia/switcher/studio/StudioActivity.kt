@@ -1311,6 +1311,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             }
             return
         }
+        // Modo Gaming: tocar una tarjeta la pone en el preview para acomodarla a mano.
+        if (modoGaming) {
+            agregarFuenteGaming(slot)
+            return
+        }
         // Segunda cámara del equipo (frontal): en el celular las dos funcionan a la vez.
         if (slot == LocalCam.SLOT_FRONT) {
             if (!localCam2.encendida) {
@@ -8928,6 +8933,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             b.canvas.scene = previa
             escenaPreviewGuardada = null
         }
+        // En Gaming la escena es libre: caben todas las fuentes conectadas (pantallas y cámaras),
+        // no solo dos como en el Modo Studio.
+        if (esGaming) {
+            b.canvas.scene.maxCams = 6
+            monitor.scene.maxCams = 6
+        }
         // Ahora el monitor sí se usa: se le enganchan las cámaras que ya estaban conectadas.
         hub.all().forEach { session ->
             session.videoTrack?.let { pista -> monitor.attachTrack(session.slot, pista) }
@@ -9174,7 +9185,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             LinearLayout.LayoutParams(
                 anchoMonitores,
                 0,
-                if (modoGaming) 1.45f else 1.9f
+                if (modoGaming) 1.25f else 1.9f
             ).apply {
                 if (modoGaming) gravity = Gravity.CENTER_HORIZONTAL
             }
@@ -9263,10 +9274,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             moverBotonesAFila(filaBotones)
         }
 
-        // 4.b) Modo Gaming: la fila de composiciones del programa, debajo de los monitores.
+        // 4.b) Modo Gaming: solo el botón de transición (las escenas las arma Jorge a mano).
         if (modoGaming) {
             cuerpo.addView(
-                filaComposicionesGaming(),
+                filaTransicionGaming(),
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -9275,9 +9286,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
 
         // 5) Tarjetas de cámaras, overlays y medios (bajan un poco para dejar crecer los monitores).
+        // En Gaming se les da más alto: Jorge arma la escena a mano y necesita ver los overlays y
+        // los medios, no solo las cámaras.
         cuerpo.addView(
             b.panelFuentes,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.8f)
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                if (modoGaming) 1.15f else 0.8f
+            )
         )
 
         // 6) Ajustes de imagen y monitor de audio, los dos visibles.
@@ -9391,179 +9408,111 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     // ================================================================ Modo Gaming
 
-    /** Nombres de las seis composiciones, en el orden de los botones. */
-    private val nombresComposiciones = listOf(
-        "Juego",
-        "Juego + cam",
-        "2 juegos",
-        "2 juegos + cams",
-        "2 cams + juego",
-        "Cámara"
-    )
-
-    /** Fila de botones de composición que se agrega al layout del Modo Gaming. */
-    private fun filaComposicionesGaming(): LinearLayout {
+    /**
+     * Fila con el botón de **transición** para el Modo Gaming.
+     *
+     * Antes había seis botones de composiciones fijas; Jorge pidió armar su propia escena, así que
+     * solo queda pasar el preview al aire (Jorge, 9/12/2026).
+     */
+    private fun filaTransicionGaming(): LinearLayout {
         val fila = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(8.dp, 3.dp, 8.dp, 3.dp)
+            setPadding(8.dp, 4.dp, 8.dp, 2.dp)
         }
-        nombresComposiciones.forEachIndexed { indice, nombre ->
-            val boton = TextView(this).apply {
-                text = nombre
-                textSize = 11f
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
-                setBackgroundResource(R.drawable.bg_chip)
-                setPadding(6.dp, 6.dp, 6.dp, 6.dp)
-                setOnClickListener { aplicarComposicionGaming(indice) }
-            }
-            fila.addView(
-                boton,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = 5.dp
-                }
-            )
-        }
-        // El botón de transición, angosto, al final: sirve para pasar al aire lo que se edite a mano.
-        val transicion = TextView(this).apply {
-            text = "⇄"
-            textSize = 15f
+        val boton = TextView(this).apply {
+            text = "⇄  TRANSICIONAR"
+            textSize = 13f
             gravity = Gravity.CENTER
-            setTextColor(0xFF0C0E11.toInt())
-            setBackgroundResource(R.drawable.bg_chip)
-            setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(
-                    ContextCompat.getColor(this@StudioActivity, R.color.accent)
-                )
-            )
-            setPadding(6.dp, 6.dp, 6.dp, 6.dp)
+            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.bg_root))
+            setBackgroundResource(R.drawable.bg_pill_accent)
+            setPadding(10.dp, 8.dp, 10.dp, 8.dp)
             setOnClickListener { transicionar() }
         }
         fila.addView(
-            transicion,
-            LinearLayout.LayoutParams(54.dp, ViewGroup.LayoutParams.WRAP_CONTENT)
+            boton,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = 6.dp
+            }
         )
+        // Agregar a la escena sin bajar por el panel: texto, overlay (imagen/logo) y medios.
+        val extras = listOf(
+            "＋ Texto" to { dialogoTexto() },
+            "＋ Overlay" to { pickImage.launch(arrayOf("image/*")) },
+            "＋ Medio" to { pickMedia.launch(arrayOf("image/*", "video/*")) }
+        )
+        extras.forEach { (rotulo, accion) ->
+            fila.addView(
+                TextView(this).apply {
+                    text = rotulo
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
+                    setBackgroundResource(R.drawable.bg_chip)
+                    setPadding(8.dp, 8.dp, 8.dp, 8.dp)
+                    setOnClickListener { accion() }
+                },
+                LinearLayout.LayoutParams(118.dp, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = 6.dp
+                }
+            )
+        }
         return fila
     }
 
-    /** Pantallas y cámaras conectadas, en orden de fuente. */
-    private fun fuentesGaming(): Pair<List<CameraSession>, List<CameraSession>> {
-        val todas = hub.all()
-            .filter { it.state != CamState.CLOSED && it.videoTrack != null }
-            .sortedBy { it.slot }
-        return todas.filter { it.esPantalla } to todas.filter { !it.esPantalla }
-    }
-
     /**
-     * Aplica una de las seis composiciones al programa.
+     * En Gaming, tocar una tarjeta pone esa fuente en el **preview** para acomodarla a mano.
      *
-     * Se arma en el **preview** y se pasa al aire con la misma transición que usan los otros modos:
-     * así el cambio se ve suave y, si Jorge quiere retocar algo, lo tiene en el preview. Los
-     * overlays y textos que ya estaban puestos se conservan encima.
+     * Se coloca en el primer hueco libre (la primera a pantalla completa y las siguientes como
+     * recuadros en las esquinas). Después Jorge la arrastra, la estira o le hace zoom con el dedo,
+     * como en el Modo Studio, y pasa el resultado al aire con «Transicionar».
      */
-    private fun aplicarComposicionGaming(cual: Int) {
-        if (!modoStudio) return
-        val (pantallas, camaras) = fuentesGaming()
-        val p1 = pantallas.getOrNull(0)
-        val p2 = pantallas.getOrNull(1)
-        val c1 = camaras.getOrNull(0)
-        val c2 = camaras.getOrNull(1)
-        val faltan = "Conecta un celular primero (compartiendo pantalla o como cámara)"
-        if (pantallas.isEmpty() && camaras.isEmpty()) {
-            toast(faltan)
+    private fun agregarFuenteGaming(slot: Int) {
+        val escena = b.canvas.scene
+        val existente = escena.camAt(slot)
+        if (existente != null) {
+            escena.selectedId = existente.id
+            b.canvas.requestRender()
+            onSelectionChanged(existente)
+            toast("${existente.label}: arrástrala o pellízcala para acomodarla")
             return
         }
-
-        val escena = Scene(16f / 9f)
-        fun poner(fuente: CameraSession?, rect: RectF): Boolean {
-            if (fuente == null) return false
-            val item = CamItem(escena.nextId(), fuente.slot)
-            item.rect.set(rect)
-            item.label = fuente.name
-            // Las pantallas de juego se encajan completas: recortarlas escondería el HUD del juego.
-            item.encajar = fuente.esPantalla
-            escena.agregar(item)
-            fuente.videoTrack?.let { adjuntar(fuente.slot, it) }
-            return true
+        if (escena.cams().size >= escena.maxCams) {
+            toast("La escena ya tiene ${escena.maxCams} fuentes: quita una para agregar otra")
+            return
         }
-
-        fun rect(l: Float, t: Float, r: Float, b: Float) = RectF(l, t, r, b)
-
-        when (cual) {
-            // 1) Juego a pantalla completa.
-            0 -> {
-                if (!poner(p1, rect(0f, 0f, 1f, 1f))) {
-                    toast("No hay ninguna pantalla conectada")
-                    return
-                }
-            }
-            // 2) Juego a pantalla completa con la cámara chica en la esquina.
-            1 -> {
-                if (!poner(p1, rect(0f, 0f, 1f, 1f))) {
-                    toast("No hay ninguna pantalla conectada")
-                    return
-                }
-                if (!poner(c1, rect(0.72f, 0.60f, 0.97f, 0.95f))) {
-                    toast("Solo el juego: no hay cámara conectada")
-                }
-            }
-            // 3) Dos juegos lado a lado.
-            2 -> {
-                if (p1 == null || p2 == null) {
-                    toast("Hacen falta dos pantallas conectadas")
-                    return
-                }
-                poner(p1, rect(0f, 0f, 0.5f, 1f))
-                poner(p2, rect(0.5f, 0f, 1f, 1f))
-            }
-            // 4) Dos juegos arriba, cada uno con su cámara abajo.
-            3 -> {
-                if (p1 == null || p2 == null) {
-                    toast("Hacen falta dos pantallas conectadas")
-                    return
-                }
-                poner(p1, rect(0f, 0f, 0.5f, 0.70f))
-                poner(p2, rect(0.5f, 0f, 1f, 0.70f))
-                if (!poner(c1, rect(0.25f, 0.72f, 0.49f, 0.99f))) {
-                    toast("Sin cámaras: quedan los dos juegos")
-                }
-                poner(c2, rect(0.51f, 0.72f, 0.75f, 0.99f))
-            }
-            // 5) Dos cámaras grandes con el juego chico abajo al centro.
-            4 -> {
-                if (c1 == null || c2 == null) {
-                    toast("Hacen falta dos cámaras conectadas")
-                    return
-                }
-                poner(c1, rect(0f, 0f, 0.5f, 0.70f))
-                poner(c2, rect(0.5f, 0f, 1f, 0.70f))
-                if (!poner(p1, rect(0.34f, 0.72f, 0.66f, 0.99f))) {
-                    toast("Sin pantalla: quedan las dos cámaras")
-                }
-            }
-            // 6) Cámara a pantalla completa (presentador o entrevista).
-            5 -> {
-                if (!poner(c1, rect(0f, 0f, 1f, 1f))) {
-                    toast("No hay ninguna cámara conectada")
-                    return
-                }
-            }
-        }
-
-        // Los overlays, textos y medios que ya estaban puestos quedan encima de la composición.
-        b.canvas.scene.items
-            .filter { it is ImageItem || it is MediaItem }
-            .forEach { escena.agregar(it) }
-
-        b.canvas.scene = escena
-        escena.selectedId = null
+        val item = escena.addCam(slot) ?: return
+        item.label = nombreFuente(slot)
+        // La pantalla del celular entra completa (sin recortes); las cámaras llenan su recuadro.
+        item.encajar = hub.session(slot)?.esPantalla == true
+        item.rect.set(huecoFuenteGaming(escena))
+        if (escena.cams().size == 1) escena.sendToBack(item) else escena.bringToFront(item)
+        escena.selectedId = item.id
+        engancharFuente(slot)
         b.canvas.requestRender()
-        monitorPrograma?.requestRender()
-        transicionar()
-        toast("Composición: ${nombresComposiciones[cual]}")
+        onSelectionChanged(item)
+        refreshUi()
+        toast("${item.label} en el preview: acomódala con el dedo")
+    }
+
+    /** Primer hueco libre para una fuente nueva: la primera llena y las demás en las esquinas. */
+    private fun huecoFuenteGaming(escena: Scene): RectF {
+        val libres = listOf(
+            RectF(0f, 0f, 1f, 1f),
+            RectF(0.64f, 0.58f, 0.98f, 0.95f),
+            RectF(0.02f, 0.58f, 0.36f, 0.95f),
+            RectF(0.64f, 0.02f, 0.98f, 0.39f),
+            RectF(0.02f, 0.02f, 0.36f, 0.39f),
+            RectF(0.34f, 0.58f, 0.66f, 0.95f)
+        )
+        val ocupados = escena.cams().map { it.rect }
+        val libre = libres.firstOrNull { hueco ->
+            ocupados.none {
+                it.left == hueco.left && it.top == hueco.top &&
+                    it.right == hueco.right && it.bottom == hueco.bottom
+            }
+        }
+        return libre ?: libres.last()
     }
 
     private fun moverBotonesAFila(filaBotones: LinearLayout) {

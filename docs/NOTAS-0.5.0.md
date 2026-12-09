@@ -82,6 +82,21 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
   proyección en `null`, servicio detenido) y siguió respondiendo; con el botón **Desconectar** de la
   app, lo mismo. Sin ANR nuevos.
 
+## Ajuste del 9/12 (noche): escena libre en Gaming (sin escenas fijas)
+
+- **Lo pidió Jorge:** quitar los botones de escenas fijas y poder **acomodar a su gusto** las
+  cámaras y las pantallas en el **preview**, además de agregar overlays y medios.
+- **Qué cambió:**
+  - Fuera los seis botones de composición. Queda **⇄ TRANSICIONAR** y, a su lado, **＋ Texto**,
+    **＋ Overlay** y **＋ Medio** para agregar cosas sin bajar por el panel.
+  - Tocar una tarjeta pone esa fuente en el preview y la deja **seleccionada**: se arrastra, se
+    estira y se le hace zoom con el dedo, como en el Modo Studio.
+  - La escena admite hasta **6 fuentes** (antes 2) y cada una entra en un hueco libre: la primera
+    llena y las siguientes aparecen como recuadros en las esquinas.
+  - La pantalla del celular sigue entrando **completa** (sin recortes).
+- **Probado en la tablet:** dos fuentes (cámara + pantalla) acomodadas a mano, y el botón
+  **＋ Texto** abre el editor con sus opciones.
+
 ## Ajuste del 9/12 (tarde): pantalla completa sin recortes y programa en 1080
 
 - **Lo pidió Jorge:** el programa a **1080** y la imagen del POCO **completa, sin deformarse** (le
@@ -99,5 +114,5 @@ frontal a la vez) y el programa se arma con seis composiciones propias.**
   audio ya quedó probado con música).
 - Un **directo de Gaming completo** con las dos fuentes y el audio mezclado (lo único que no se
   puede probar sin un servidor RTMP).
-- Las composiciones de **dos juegos** y **dos cámaras** necesitan dos fuentes reales conectadas a la
-  vez; las de una fuente y juego + cámara ya se probaron.
+- Las composiciones de **dos juegos** y **dos cámaras** ya no existen como botones: la escena se
+  arma a mano. Lo que falta probar es poner **dos celulares a la vez** y acomodarlos.
