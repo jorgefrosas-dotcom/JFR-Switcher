@@ -183,8 +183,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private var panelTcg: PanelTcg? = null
 
     /**
-     * Franja de herramientas del Modo Pokémon a todo lo ancho (solo en 16:9 de tablet): reloj,
-     * espectadores y comentarios. En esa franja antes solo había vacío.
+     * Franja de herramientas del Modo Pokémon a todo lo ancho. **Ya no se usa**: el reloj, los
+     * espectadores y los comentarios volvieron a la columna al lado del monitor (Jorge, 13/12/2026).
+     * Se deja por si algún día se quiere volver a la franja.
      */
     private var bandaTcg: LinearLayout? = null
 
@@ -11130,9 +11131,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // En el celular las tarjetas van siempre una debajo de otra: la columna de pestañas es
             // angosta y lado a lado no caben (Jorge, 27/11/2026).
             enColumna = tcgVertical || esPantallaCelular(),
-            // En la tablet acostada la franja de herramientas va a todo lo ancho, debajo de las
-            // tarjetas de jugador (antes quedaba vacía).
-            bandaAncha = !tcgVertical && !esPantallaCelular()
+            // El recuadro de herramientas vuelve a ser una **columna** (al lado del monitor en 16:9
+            // y al pie de las cámaras en 9:16). La versión de banda ancha quedó en el código por si
+            // se vuelve a usar (Jorge, 13/12/2026).
+            bandaAncha = false
         )
         panel.refrescar(estadoTcg)
         panelTcg = panel
@@ -11231,11 +11233,6 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // Al volver a 16:9 los botones regresan al deslizable de la parrilla.
             runCatching { buildSourcesGrid() }
             ocultarSeccionesTcg()
-            // Y las herramientas (reloj, espectadores y comentarios) pasan a una **franja a todo lo
-            // ancho** debajo de las tarjetas de jugador. Antes iban en una columna de 208 dp al lado
-            // del monitor y esta zona de abajo quedaba vacía (Jorge, 13/12/2026).
-            val banda = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            bandaTcg = banda
             // Limpieza: al panel del programa le sobraban marcos vacíos de otros modos (un recuadro
             // angosto a la derecha). Aquí solo van la cabecera, el monitor y las dos tarjetas.
             runCatching {
@@ -11248,18 +11245,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     }
                 }
             }
-            banda.addView(
-                panel.vistaHerramientas,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-                )
-            )
-            b.panelPrograma.addView(
-                banda,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 170.dp
-                )
-            )
+            // El reloj, los espectadores y los comentarios vuelven **a la columna de al lado del
+            // monitor**: en la franja de abajo quedaban lejos del programa (Jorge, 13/12/2026).
+            // Los coloca acomodarMonitorTcg() al armar la fila del monitor.
         }
         // Espectadores y comentarios del stream en el panel de la derecha.
         montarRecordsTcg()
@@ -12391,12 +12379,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             return
         }
         val anchoTotal = b.panelPrograma.width - 8.dp
-        // Si las herramientas ya viven en la franja de abajo, no ocupan ancho: el monitor usa todo.
-        val enBanda = bandaTcg?.parent === b.panelPrograma
-        val altoBanda = if (enBanda) 210.dp else 0
         val altoTotal = b.panelPrograma.height - b.cabeceraPrograma.height -
-            b.slotControles.height - altoBanda - 8.dp
-        val anchoHerramientas = if (enBanda) 0 else 208.dp
+            b.slotControles.height - 8.dp
+        // Columna de herramientas (reloj, espectadores y comentarios) al lado del monitor.
+        val anchoHerramientas = 208.dp
         var anchoC = anchoTotal - anchoHerramientas
         var altoC = anchoC * 9 / 16
         if (altoC > altoTotal) {
@@ -12428,10 +12414,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (b.canvasHost.parent === padre) padre.removeView(b.canvasHost)
         val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fila.addView(b.canvasHost, LinearLayout.LayoutParams(anchoC, altoC))
-        if (!enBanda) {
-            panelTcg?.let { p ->
-                fila.addView(p.vistaHerramientas, LinearLayout.LayoutParams(anchoHerramientas, altoC))
-            }
+        panelTcg?.let { p ->
+            fila.addView(p.vistaHerramientas, LinearLayout.LayoutParams(anchoHerramientas, altoC))
         }
         padre.addView(
             fila,
