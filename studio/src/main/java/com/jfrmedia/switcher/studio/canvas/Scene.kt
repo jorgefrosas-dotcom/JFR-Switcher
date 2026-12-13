@@ -17,6 +17,12 @@ sealed class CanvasItem(val id: Long) {
     @Volatile var visible: Boolean = true
     @Volatile var radiusDp: Float = 0f
 
+    /**
+     * Modo de fusión para **textos e imágenes** (las cámaras siempre van normal):
+     * 0 = normal, 1 = multiplicar, 2 = sumar, 3 = pantalla.
+     */
+    @Volatile var fusion: Int = 0
+
     val width: Float get() = rect.width()
     val height: Float get() = rect.height()
 }

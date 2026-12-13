@@ -883,6 +883,15 @@ class CompositorView @JvmOverloads constructor(
 
         if (alpha <= 0.01f) return
         Mvp.forRect(mvp, r.left, r.top, r.right, r.bottom)
+        // Modo de fusión (solo textos e imágenes): se cambia el mezclado del GL antes de dibujar y
+        // se deja como estaba al terminar. 0 normal, 1 multiplicar, 2 sumar, 3 pantalla.
+        val fusion = if (item is CamItem) 0 else item.fusion
+        when (fusion) {
+            1 -> GLES20.glBlendFunc(GLES20.GL_DST_COLOR, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            2 -> GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+            3 -> GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_COLOR)
+            else -> GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        }
         rgba?.draw(
             mvp = mvp,
             textureId = tex.id,
@@ -891,6 +900,9 @@ class CompositorView @JvmOverloads constructor(
             halfW = r.width() * outW / 2f,
             halfH = r.height() * outH / 2f
         )
+        if (fusion != 0) {
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        }
     }
 
     private fun drawEmpty(item: CamItem, outW: Int, outH: Int, radioPx: Float = 0f, r: RectF = item.rect) {

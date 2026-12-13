@@ -9980,6 +9980,123 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         toast("${escena.nombre} al aire")
     }
 
+    /**
+     * Cuadro de **capa** para el texto o la imagen seleccionada: traer al frente, mandar atrás,
+     * opacidad y modo de fusión. Las cámaras no lo usan (siempre van normales) (Jorge, 13/12/2026).
+     */
+    private fun dialogoCapa() {
+        val escena = b.canvas.scene
+        val item = escena.selectedId?.let { id -> escena.items.firstOrNull { it.id == id } }
+        if (item !is TextoItem && item !is ImageItem) {
+            toast("Toca primero un texto o una imagen en el monitor")
+            return
+        }
+        val columna = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(18.dp, 6.dp, 18.dp, 4.dp)
+        }
+
+        fun rotuloCapa(t: String) = TextView(this).apply {
+            text = t
+            textSize = 10f
+            letterSpacing = 0.1f
+            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
+            setPadding(0, 10.dp, 0, 4.dp)
+        }
+
+        fun botonCapa(t: String, accion: () -> Unit) = TextView(this).apply {
+            text = t
+            textSize = 15f
+            minHeight = 48.dp
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_chip)
+            setOnClickListener { accion() }
+        }
+
+        // 1) Orden de las capas.
+        val filaOrden = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        filaOrden.addView(
+            botonCapa("⇧  Al frente") {
+                runCatching {
+                    escena.items.remove(item)
+                    escena.items.add(item)
+                }
+                b.canvas.requestRender()
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = 6.dp
+            }
+        )
+        filaOrden.addView(
+            botonCapa("⇩  Atrás") {
+                runCatching {
+                    escena.items.remove(item)
+                    escena.items.add(0, item)
+                }
+                b.canvas.requestRender()
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        columna.addView(filaOrden)
+
+        // 2) Opacidad.
+        columna.addView(rotuloCapa("OPACIDAD"))
+        val valor = TextView(this).apply {
+            text = ((item.opacity * 100).toInt()).toString() + " %"
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
+        }
+        val sb = android.widget.SeekBar(this).apply {
+            max = 95
+            progress = ((item.opacity * 100).toInt() - 5).coerceIn(0, 95)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    item.opacity = (p + 5) / 100f
+                    valor.text = (p + 5).toString() + " %"
+                    b.canvas.requestRender()
+                }
+
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+            })
+        }
+        columna.addView(sb)
+        columna.addView(valor)
+
+        // 3) Modo de fusión.
+        columna.addView(rotuloCapa("MODO DE FUSIÓN"))
+        val nombres = listOf("Normal", "Multiplicar", "Sumar", "Pantalla")
+        val grupo = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        nombres.forEachIndexed { indice, nombre ->
+            grupo.addView(
+                RadioButton(this).apply {
+                    id = 1000 + indice
+                    text = nombre
+                    textSize = 14f
+                    minHeight = 44.dp
+                    isChecked = item.fusion == indice
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+                }
+            )
+        }
+        grupo.setOnCheckedChangeListener { _, id ->
+            item.fusion = id - 1000
+            b.canvas.requestRender()
+        }
+        columna.addView(grupo)
+
+        cuadroALaIzquierda(
+            AlertDialog.Builder(this)
+                .setTitle("Capa")
+                .setView(columna)
+                .setPositiveButton("Listo", null)
+                .show(),
+            alContenido = false
+        )
+    }
+
     /** Quita de la escena lo que esté seleccionado en el monitor (cámara, texto, overlay o medio). */
     private fun quitarSeleccionGaming() {
         if (sesionEnCurso()) {
@@ -10073,7 +10190,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             "＋ Overlay" to { pickImage.launch(arrayOf("image/*")) },
             "＋ Medio" to { pickMedia.launch(arrayOf("image/*", "video/*")) },
             // Quita del lienzo la fuente que esté seleccionada (cámara, texto, overlay o medio).
-            "－ Fuente" to { quitarSeleccionGaming() }
+            "－ Fuente" to { quitarSeleccionGaming() },
+            "Capa" to { dialogoCapa() }
         )
         extras.forEach { (rotulo, accion) ->
             fila.addView(
