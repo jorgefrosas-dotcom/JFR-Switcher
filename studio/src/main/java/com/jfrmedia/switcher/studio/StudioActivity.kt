@@ -9429,27 +9429,57 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         )
 
-        // 3) Monitores. En **Gaming va uno solo**: el de PROGRAMA es el lienzo de siempre (el mismo
-        // que se graba y se transmite), así Jorge compone directo sobre lo que sale al aire, como en
-        // el Modo Studio (Jorge, 13/12/2026).
+        // 3) Monitores. En **Gaming va uno solo**, a la derecha, y a la izquierda la **lista de
+        // escenas**: cada tarjeta es una composición guardada (cámaras, textos, overlays y medios) y
+        // tocar una la pone al aire (Jorge, 13/12/2026).
         if (modoGaming) {
+            val filaGaming = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            // Columna izquierda: escenas.
+            val colEscenas = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(8.dp, 0, 4.dp, 0)
+            }
+            colEscenas.addView(
+                TextView(this).apply {
+                    text = "ESCENAS"
+                    textSize = 9.5f
+                    letterSpacing = 0.14f
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_secondary))
+                    setPadding(2.dp, 0, 2.dp, 4.dp)
+                }
+            )
+            val gridEscenas = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            contenedorEscenas = gridEscenas
+            colEscenas.addView(
+                ScrollView(this).apply { addView(gridEscenas) },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            )
+            filaGaming.addView(
+                colEscenas,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            )
+            // Columna derecha: el monitor de programa.
             val colPrograma = columnaMonitor("PROGRAMA")
             (b.canvasHost.parent as? ViewGroup)?.removeView(b.canvasHost)
             b.canvasHost.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
             colPrograma.addView(b.canvasHost)
-            // La foto es del programa: el botón va sobre este monitor.
             (b.btnPhoto.parent as? ViewGroup)?.removeView(b.btnPhoto)
             b.canvasHost.addView(b.btnPhoto)
-            cuerpo.addView(
+            filaGaming.addView(
                 colPrograma,
-                LinearLayout.LayoutParams(
-                    (resources.displayMetrics.widthPixels * 0.72f).toInt(),
-                    0,
-                    2.0f
-                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.55f)
             )
+            cuerpo.addView(
+                filaGaming,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 2.0f
+                )
+            )
+            prepararEscenasGaming()
         } else {
         val fila = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -9694,6 +9724,273 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * Los botones de siempre en una fila debajo de los dos monitores, con «Transicionar» justo
      * en el centro (debajo de donde se juntan el preview y el programa).
      */
+    // ================================================================ Escenas del Modo Gaming
+
+    /** Una escena del Modo Gaming: su nombre y su composición completa. */
+    private class EscenaGaming(var nombre: String, var escena: Scene)
+
+    private val escenasGaming = ArrayList<EscenaGaming>()
+
+    /** Índice de la escena que está al aire (la que se edita y la que se graba). */
+    private var alAireGaming = 0
+
+    /** Rejilla donde se dibujan las tarjetas de escena. */
+    private var contenedorEscenas: LinearLayout? = null
+
+    /** Arranca la lista de escenas: la primera es lo que ya hubiera en el lienzo. */
+    private fun prepararEscenasGaming() {
+        if (escenasGaming.isEmpty()) {
+            escenasGaming.add(EscenaGaming("Escena 1", b.canvas.scene))
+            alAireGaming = 0
+        }
+        guardarEscenaActual()
+        refreshEscenasGaming()
+    }
+
+    /** Guarda en la escena al aire lo que Jorge tenga armado en el lienzo. */
+    private fun guardarEscenaActual() {
+        val actual = escenasGaming.getOrNull(alAireGaming) ?: return
+        actual.escena = b.canvas.scene
+    }
+
+    /** Rehace las tarjetas de escena (2 por fila, del tamaño de las cámaras de abajo). */
+    private fun refreshEscenasGaming() {
+        val grid = contenedorEscenas ?: return
+        grid.removeAllViews()
+        var fila: LinearLayout? = null
+        escenasGaming.forEachIndexed { indice, escena ->
+            if (indice % 2 == 0) {
+                fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                grid.addView(
+                    fila,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+            fila?.addView(tarjetaEscena(indice, escena), celdaParams())
+        }
+        // La tarjeta de agregar va siempre al final, en el hueco que toque.
+        val total = escenasGaming.size
+        if (total % 2 == 0) {
+            fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            grid.addView(
+                fila,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        fila?.addView(tarjetaAgregarEscena(), celdaParams())
+        if (total % 2 != 0) {
+            fila?.addView(Space(this), celdaParams())
+        }
+    }
+
+    /** Tarjeta de una escena: nombre, cuántas fuentes tiene y marca de «al aire». */
+    private fun tarjetaEscena(indice: Int, escena: EscenaGaming): View {
+        val alAire = indice == alAireGaming
+        val caja = AspectFrameLayout(this).apply {
+            aspect = aspectoFuente
+            setBackgroundResource(if (alAire) R.drawable.bg_tile_a else R.drawable.bg_tile)
+            isClickable = true
+            isFocusable = true
+        }
+        val columna = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(8.dp, 6.dp, 8.dp, 6.dp)
+        }
+        columna.addView(
+            TextView(this).apply {
+                text = escena.nombre
+                textSize = 13f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+            }
+        )
+        columna.addView(
+            TextView(this).apply {
+                text = "${escena.escena.cams().size} fuentes · ${escena.escena.images().size} overlays"
+                textSize = 9.5f
+                gravity = Gravity.CENTER
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
+            }
+        )
+        if (alAire) {
+            columna.addView(
+                TextView(this).apply {
+                    text = "AL AIRE"
+                    textSize = 10f
+                    gravity = Gravity.CENTER
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.bg_root))
+                    setBackgroundResource(R.drawable.bg_pill_accent)
+                    setPadding(10.dp, 3.dp, 10.dp, 3.dp)
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 4.dp }
+            )
+        }
+        caja.addView(
+            columna,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        caja.setOnClickListener { ponerEscenaAlAire(indice) }
+        caja.setOnLongClickListener {
+            menuEscena(indice)
+            true
+        }
+        return caja
+    }
+
+    /** Tarjeta «+» para crear una escena nueva. */
+    private fun tarjetaAgregarEscena(): View {
+        val caja = AspectFrameLayout(this).apply {
+            aspect = aspectoFuente
+            setBackgroundResource(R.drawable.bg_tile)
+            isClickable = true
+            isFocusable = true
+        }
+        caja.addView(
+            TextView(this).apply {
+                text = "＋ Escena"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
+            },
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        caja.setOnClickListener { dialogoNuevaEscena() }
+        return caja
+    }
+
+    /** Cuadro para elegir si la escena nueva arranca vacía o como copia de la que está al aire. */
+    private fun dialogoNuevaEscena() {
+        val opciones = arrayOf("Vacía (una cámara a pantalla completa)", "Copia de la escena al aire")
+        cuadroALaIzquierda(
+            AlertDialog.Builder(this)
+                .setTitle("Nueva escena")
+                .setItems(opciones) { _, cual ->
+                    if (cual == 0) {
+                        val escena = Scene()
+                        escena.aspect = b.canvas.scene.aspect
+                        escenasGaming.add(EscenaGaming("Escena ${escenasGaming.size + 1}", escena))
+                    } else {
+                        guardarEscenaActual()
+                        val copia = clonarEscena(b.canvas.scene)
+                        escenasGaming.add(EscenaGaming("Escena ${escenasGaming.size + 1}", copia))
+                    }
+                    refreshEscenasGaming()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show(),
+            alContenido = true
+        )
+    }
+
+    /** Menú de una escena (mantener pulsada su tarjeta). */
+    private fun menuEscena(indice: Int) {
+        val escena = escenasGaming.getOrNull(indice) ?: return
+        val opciones = arrayOf("Renombrar", "Duplicar", "Eliminar")
+        cuadroALaIzquierda(
+            AlertDialog.Builder(this)
+                .setTitle(escena.nombre)
+                .setItems(opciones) { _, cual ->
+                    when (cual) {
+                        0 -> renombrarEscena(indice)
+                        1 -> {
+                            escenasGaming.add(
+                                EscenaGaming("${escena.nombre} (copia)", clonarEscena(escena.escena))
+                            )
+                            refreshEscenasGaming()
+                        }
+                        else -> eliminarEscena(indice)
+                    }
+                }
+                .setNegativeButton("Cerrar", null)
+                .show(),
+            alContenido = true
+        )
+    }
+
+    private fun renombrarEscena(indice: Int) {
+        val escena = escenasGaming.getOrNull(indice) ?: return
+        val campo = EditText(this).apply {
+            setText(escena.nombre)
+            setSingleLine()
+            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+        }
+        cuadroALaIzquierda(
+            AlertDialog.Builder(this)
+                .setTitle("Nombre de la escena")
+                .setView(campo)
+                .setPositiveButton("Guardar") { _, _ ->
+                    val nuevo = campo.text.toString().trim()
+                    if (nuevo.isNotEmpty()) escena.nombre = nuevo
+                    refreshEscenasGaming()
+                }
+                .setNegativeButton("Cancelar", null)
+                .show(),
+            alContenido = false
+        )
+    }
+
+    private fun eliminarEscena(indice: Int) {
+        if (escenasGaming.size <= 1) {
+            toast("Debe quedar al menos una escena")
+            return
+        }
+        if (indice == alAireGaming && sesionEnCurso()) {
+            toast("No puedes eliminar la escena que está al aire mientras grabas")
+            return
+        }
+        escenasGaming.removeAt(indice)
+        if (alAireGaming >= escenasGaming.size) alAireGaming = escenasGaming.size - 1
+        if (indice < alAireGaming) alAireGaming--
+        b.canvas.scene = escenasGaming[alAireGaming].escena
+        reengancharEscena()
+        refreshEscenasGaming()
+    }
+
+    /** Pone una escena al aire: es la que se edita y la que sale en la grabación. */
+    private fun ponerEscenaAlAire(indice: Int) {
+        val escena = escenasGaming.getOrNull(indice) ?: return
+        if (sesionEnCurso() && indice != alAireGaming) {
+            toast("Detén la grabación para cambiar de escena")
+            return
+        }
+        guardarEscenaActual()
+        alAireGaming = indice
+        b.canvas.scene = escena.escena
+        reengancharEscena()
+        refreshEscenasGaming()
+        actualizarInfoLienzo()
+        toast("${escena.nombre} al aire")
+    }
+
+    /** Vuelve a enganchar el video de las cámaras en la escena que acaba de entrar. */
+    private fun reengancharEscena() {
+        runCatching {
+            hub.all().forEach { sesion ->
+                sesion.videoTrack?.let { pista -> adjuntar(sesion.slot, pista) }
+            }
+            b.canvas.scene.selectedId = null
+            b.canvas.requestRender()
+        }
+    }
+
     // ================================================================ Modo Gaming
 
     /**
