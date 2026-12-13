@@ -1933,7 +1933,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 )
                 .setItems(opciones) { _, cual -> moverCamara(desde, destinos[cual]) }
                 .setNegativeButton("Cancelar", null)
-                .show()
+                .show(),
+            // Tamaño justo del texto: para cuatro renglones no hace falta media pantalla.
+            alContenido = true
         )
     }
 
@@ -4310,7 +4312,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * Carga el cuadro hacia la izquierda de la pantalla, con un margen para que no se pegue
      * al borde. Así el visor de programa queda libre a la derecha.
      */
-    private fun cuadroALaIzquierda(dialogo: android.app.Dialog, altoCompleto: Boolean = true) {
+    private fun cuadroALaIzquierda(
+        dialogo: android.app.Dialog,
+        altoCompleto: Boolean = true,
+        /** true = tamaño justo del contenido (listas cortas como «mover cámara»). */
+        alContenido: Boolean = false,
+    ) {
         runCatching {
             val ventana = dialogo.window ?: return
             val attrs = ventana.attributes
@@ -4326,7 +4333,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             attrs.x = 40.dp + barras.left
             // El centro del área libre no es el centro de la pantalla: se corre la mitad.
             attrs.y = (barras.top - barras.bottom) / 2
-            if (altoCompleto) {
+            if (alContenido) {
+                // Cuadros chicos (una lista de cuatro renglones): el tamaño de su texto, no media
+                // pantalla. Con 88 % de ancho la ventana de «mover cámara» parecía un formulario.
+                attrs.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                attrs.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            } else if (altoCompleto) {
                 // El cuadro de Facebook creció (token, Páginas, YouTube): con el alto por defecto
                 // los botones de abajo quedaban fuera de la vista.
                 attrs.height = (alto * 0.94f).toInt()
