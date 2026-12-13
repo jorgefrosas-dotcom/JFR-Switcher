@@ -8892,7 +8892,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // El mismo grosor que las cámaras de jugador: así el marco no se come el área de juego
             // (Jorge, 26/11/2026).
             cam.marcoGrosor = 5f
-            cam.encajar = true
+            // La mesa **llena** su recuadro. Con «encajar» y un celular en vertical, el cuadro
+            // entraba completo pero quedaba una franja angosta en medio del marco: se veía vertical
+            // y Jorge la quiere horizontal (13/12/2026). Llenando, el recuadro ancho se usa entero.
+            cam.encajar = false
         }
     }
 
@@ -8906,15 +8909,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * el **60 % central** sin recortar de más (Jorge, 23/11/2026).
      */
     private fun aplicarOrientacionCamarasTcg() {
-        // En 9:16 la tablet está de pie y **todas** las cámaras van verticales. Pedirle «horizontal»
-        // a la mesa hacía que el celular mandara el cuadro con otra rotación y en el programa se
-        // viera **acostado** (Jorge, 13/12/2026). En 16:9 se queda como estaba: jugadores verticales
-        // y mesa/ambiente horizontales, que es la forma de sus recuadros.
-        val pedido = if (tcgVertical) {
-            mapOf(0 to true, 1 to true, 2 to true, 3 to true)
-        } else {
-            mapOf(0 to true, 1 to true, 2 to false, 3 to false)
-        }
+        // Jugadores verticales y mesa/ambiente horizontales, en los dos formatos: la mesa se monta
+        // **acostada** sobre la mesa de juego, y si se le pide vertical el celular manda el cuadro
+        // girado y se ve acostado en el programa (Jorge, 13/12/2026).
+        val pedido = mapOf(0 to true, 1 to true, 2 to false, 3 to false)
         hub.all().forEach { session ->
             val vertical = pedido[session.slot] ?: false
             if (session.verticalPropio != vertical) {
