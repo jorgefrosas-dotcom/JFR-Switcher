@@ -28,7 +28,11 @@ enum class CamState { CONNECTING, CONNECTED, STREAMING, ERROR, CLOSED }
  * La cámara envía la oferta, la tablet responde (unified plan, solo recepción).
  */
 class CameraSession(
-    val slot: Int,
+    /**
+     * Hueco (0..5) que ocupa esta cámara. Es **variable**: Jorge puede mover una cámara ya
+     * conectada a otro hueco para armar el orden que quiera (Jugador 1, mesa, etc.).
+     */
+    @Volatile var slot: Int,
     val remote: String,
     private val hub: CameraHub,
     private val socket: com.jfrmedia.switcher.core.proto.FramedSocket

@@ -22,7 +22,7 @@ sealed class CanvasItem(val id: Long) {
 }
 
 /** Cámara en el lienzo (slot 0..5, y 6 = cámara de la tablet). */
-class CamItem(id: Long, val slot: Int) : CanvasItem(id) {
+class CamItem(id: Long, var slot: Int) : CanvasItem(id) {
     var label: String = "Cámara ${slot + 1}"
 
     /**

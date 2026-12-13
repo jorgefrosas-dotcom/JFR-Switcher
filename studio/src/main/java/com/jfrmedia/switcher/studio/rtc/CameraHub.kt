@@ -76,6 +76,24 @@ class CameraHub {
         notifyChanged()
     }
 
+    /**
+     * Mueve lo que hay en un hueco a otro (si el otro está ocupado, se **intercambian**).
+     *
+     * Los huecos se llenaban en el orden en que se conectaban los celulares; con esto Jorge decide
+     * quién es Jugador 1, quién la mesa, etc. (13/12/2026).
+     */
+    fun mover(desde: Int, hasta: Int) {
+        if (desde == hasta) return
+        if (desde !in slots.indices || hasta !in slots.indices) return
+        val a = slots[desde]
+        val b = slots[hasta]
+        slots[hasta] = a
+        slots[desde] = b
+        L.i("hub", "hueco $desde <-> $hasta")
+        onCountChanged?.invoke(count())
+        notifyChanged()
+    }
+
     fun onVideoTrackGone(session: CameraSession) {
         onTrackGone?.invoke(session)
         notifyChanged()

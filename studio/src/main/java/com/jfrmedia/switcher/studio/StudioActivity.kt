@@ -1861,6 +1861,82 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         else -> hub.session(slot)?.name ?: "Cámara ${slot + 1}"
     }
 
+    // ------------------------------------------------ orden de las cámaras (mover de hueco)
+
+    /** Nombre del hueco: en Pokémon son los puestos de la mesa; en los demás modos, Cámara N. */
+    private fun etiquetaHueco(slot: Int): String = when {
+        modoTcg -> listOf("Jugador 1", "Jugador 2", "Mesa", "Ambiente")
+            .getOrElse(slot) { "Cámara ${slot + 1}" }
+        slot == LocalCam.SLOT -> "Tablet"
+        else -> "Cámara ${slot + 1}"
+    }
+
+    /**
+     * Mueve una cámara ya conectada a otro hueco; si el hueco está ocupado, **se intercambian**.
+     *
+     * Antes los huecos se llenaban en el orden en que se conectaban los celulares, así que el
+     * Jugador 1 terminaba siendo el que se conectó primero, no el que Jorge quería. Con esto se
+     * arma el orden desde la misma tarjeta (mantener pulsada) (Jorge, 13/12/2026).
+     */
+    private fun moverCamara(desde: Int, hasta: Int) {
+        if (desde == hasta) return
+        if (desde == LocalCam.SLOT || hasta == LocalCam.SLOT) {
+            toast("La cámara de la tablet no se mueve de hueco")
+            return
+        }
+        val origen = hub.session(desde)
+        val destino = hub.session(hasta)
+        if (origen == null && destino == null) return
+        hub.mover(desde, hasta)
+        origen?.slot = hasta
+        destino?.slot = desde
+        // Lo que estaba dibujado en esos huecos (preview y programa) cambia de hueco con ellas.
+        runCatching {
+            listOfNotNull(b.canvas.scene, monitorPrograma?.scene).distinct().forEach { escena ->
+                val enOrigen = escena.camAt(desde)
+                val enDestino = escena.camAt(hasta)
+                enOrigen?.slot = hasta
+                enDestino?.slot = desde
+            }
+        }
+        // Se rehacen las tarjetas y se vuelven a enganchar las pistas en su hueco nuevo.
+        buildSourcesGrid()
+        hub.all().forEach { sesion ->
+            sesion.videoTrack?.let { pista -> runCatching { adjuntar(sesion.slot, pista) } }
+        }
+        if (modoTcg) {
+            runCatching { aplicarEscenaTcg() }
+        } else {
+            runCatching { b.canvas.requestRender() }
+            runCatching { monitorPrograma?.requestRender() }
+        }
+        refreshUi()
+        toast("${nombreFuente(hasta)} → ${etiquetaHueco(hasta)}")
+    }
+
+    /** Cuadro para elegir a qué hueco se mueve la cámara de esa tarjeta. */
+    private fun dialogoMoverCamara(desde: Int) {
+        if (desde == LocalCam.SLOT) return
+        val cantidad = if (modoTcg) 4 else 6
+        val destinos = (0 until cantidad).filter { it != desde }
+        val opciones = destinos.map { hueco ->
+            val ocupada = hub.session(hueco)
+            val quien = ocupada?.name ?: "libre"
+            "${etiquetaHueco(hueco)} · $quien"
+        }.toTypedArray()
+        cuadroALaIzquierda(
+            AlertDialog.Builder(this)
+                // En Pokémon manda el nombre del puesto (Jugador 1, Mesa…); en los demás modos,
+                // el nombre del celular si ya está conectado.
+                .setTitle(
+                    "Mover " + (if (modoTcg) etiquetaHueco(desde) else nombreFuente(desde)) + " a…"
+                )
+                .setItems(opciones) { _, cual -> moverCamara(desde, destinos[cual]) }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        )
+    }
+
     /** Coloca las dos mitades con las cámaras actuales (A y B). */
     private fun aplicarLayoutSplit() {
         val scene = b.canvas.scene
@@ -3667,6 +3743,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 val tile = crearTarjeta(index)
                 filaView.addView(tile, celdaParams())
                 tiles.add(tile)
+                // Mantener pulsada la tarjeta abre el cuadro para mover esa cámara a otro hueco
+                // (la de la tablet no: esa vive en su propio hueco).
+                if (index != LocalCam.SLOT) {
+                    tile.setOnLongClickListener {
+                        dialogoMoverCamara(index)
+                        true
+                    }
+                }
             }
             // La última fila de la parrilla pareja se completa con huecos para que las tarjetas no se
             // estiren (en Modo TCG cada fila va con las que le tocan y sí ocupan todo el ancho).
