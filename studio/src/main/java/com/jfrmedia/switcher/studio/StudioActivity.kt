@@ -3596,6 +3596,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 } else {
                     listOf(listOf(0, 1), listOf(2, 3))
                 }
+            } else if (tcgVertical) {
+                // 9:16: con la tablet **de pie** la columna es angosta, así que van 2×2 (con las
+                // cuatro en fila cada tarjeta quedaba de 180 px). Si el equipo está acostado la
+                // columna es ancha y sí caben las cuatro en una fila.
+                if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+                    listOf(listOf(0, 1), listOf(2, 3))
+                } else {
+                    listOf(listOf(0, 1, 2, 3))
+                }
             } else listOf(listOf(0, 1), listOf(2), listOf(3))
         } else {
             (0 until (total + cols - 1) / cols).map { fila ->
@@ -9901,6 +9910,93 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             acomodarCronometroTcg()
         }
         panelTcg?.refrescar(nuevo)
+        actualizarRecordsTcg()
+    }
+
+    // ------------------------------------------------ récords del evento (16:9)
+
+    /**
+     * Tabla de **récords del evento** (Jugador · V-E-P) al pie de la columna de cámaras, en 16:9.
+     *
+     * Antes esa lista solo se veía abriendo el cuadro «Evento» y en la pantalla nueva quedaba una
+     * franja vacía debajo de las cámaras: ahora se aprovecha y Jorge ve los récords mientras narra
+     * (Lenovo Yoga Tab, 13/12/2026).
+     */
+    private var panelRecordsTcg: LinearLayout? = null
+
+    private fun montarRecordsTcg() {
+        panelRecordsTcg?.let { viejo -> (viejo.parent as? ViewGroup)?.removeView(viejo) }
+        panelRecordsTcg = null
+        // En 9:16 y en el celular no va: ahí el alto es de los comentarios y del monitor.
+        if (tcgVertical || esPantallaCelular()) return
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(10.dp, 6.dp, 10.dp, 6.dp)
+            setBackgroundResource(R.drawable.bg_chip)
+        }
+        panelRecordsTcg = caja
+        b.panelFuentes.addView(
+            caja,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 6.dp }
+        )
+        actualizarRecordsTcg()
+    }
+
+    private fun actualizarRecordsTcg() {
+        val caja = panelRecordsTcg ?: return
+        caja.removeAllViews()
+        caja.addView(
+            TextView(this).apply {
+                text = "RÉCORDS · ${estadoTcg.evento}"
+                textSize = 9.5f
+                letterSpacing = 0.12f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
+            }
+        )
+        val lista = estadoTcg.roster
+        if (lista.isEmpty()) {
+            caja.addView(
+                TextView(this).apply {
+                    text = "Sin inscritos: agrégalos en «Evento»"
+                    textSize = 10f
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
+                }
+            )
+            return
+        }
+        lista.take(8).forEach { jugador ->
+            val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fila.addView(
+                TextView(this).apply {
+                    text = jugador.nombre
+                    textSize = 11f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            fila.addView(
+                TextView(this).apply {
+                    text = jugador.record
+                    textSize = 11f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
+                }
+            )
+            caja.addView(
+                fila,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 2.dp }
+            )
+        }
     }
 
     // ------------------------------------------------ chips de la mesa (dentro de la cámara)
@@ -10997,12 +11093,18 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
             // En 9:16 la columna de comentarios no cabe al lado del monitor (el alto es de oro):
             // baja al pie de la columna de cámaras, que es la que tiene espacio libre.
+            // Y la parrilla de cámaras **no** se queda con ese espacio: así lo toma la franja de
+            // abajo (reloj, turno, espectadores y comentarios) y no queda un hueco muerto.
+            b.scrollFuentes.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             b.panelFuentes.addView(
                 panel.vistaHerramientas,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     0,
-                    0.62f
+                    1f
                 ).apply { topMargin = 6.dp }
             )
             // La parrilla se rehace para que los botones caigan en el bloque fijo de arriba.
@@ -11043,6 +11145,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         }
         // Espectadores y comentarios del stream en el panel de la derecha.
+        montarRecordsTcg()
         iniciarConsultasFacebook()
     }
 
@@ -12049,6 +12152,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         b.scrollControles.visibility = View.GONE
         // Fuera overlays y medios: en este modo solo van las 4 cámaras.
         ocultarSeccionesTcg()
+        // El monitor de audio es del Modo Studio: en Pokémon se comía la columna de cámaras.
+        panelAudio?.let { audio -> (audio.parent as? ViewGroup)?.removeView(audio) }
+        panelEstado?.let { tarjeta -> (tarjeta.parent as? ViewGroup)?.removeView(tarjeta) }
         // La escena sigue el formato del modo: el mismo dibujo (banner, mesa, jugadores) se reacomoda.
         val aspecto = if (tcgVertical) 9f / 16f else 16f / 9f
         b.canvas.scene.aspect = aspecto

@@ -35,6 +35,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.JfrSwitcher">
 
+        <!-- Android 16 ignora el giro que pide la app en pantallas grandes (tablet): con esta
+             excepción el 9:16 del Modo Pokémon sí puede poner la tablet de pie, que es como se
+             transmite en vertical (Jorge, 13/12/2026). -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_ORIENTATION_OVERRIDE"
+            android:value="true" />
+
         <activity
             android:name=".StudioActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
