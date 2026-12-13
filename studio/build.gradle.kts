@@ -37,6 +37,11 @@ android {
     defaultConfig {
         applicationId = "com.jfrmedia.switcher.studio"
         minSdk = 26
+        // targetSdk 36 (Android 16). Probamos bajarlo a 35 para poder fijar la orientación y el
+        // resultado fue peor: el sistema dibuja la app de pie **en una ventana acostada** (letra
+        // girada) y muestra un cuadro de compatibilidad. En Android 16 la orientación ya no se puede
+        // fijar en pantallas grandes, así que el 9:16 se ve de pie cuando la tablet se gira
+        // (Jorge, 13/12/2026).
         targetSdk = 36
         // La versión se cambia en un solo lugar: gradle.properties (jfr.versionName / jfr.versionCode)
         versionCode = providers.gradleProperty("jfr.versionCode").get().toInt()

@@ -42,12 +42,17 @@
             android:name="android.window.PROPERTY_COMPAT_ALLOW_ORIENTATION_OVERRIDE"
             android:value="true" />
 
+        <!-- La misma excepción, también en la activity: el sistema la lee por componente. -->
         <activity
             android:name=".StudioActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.JfrSwitcher">
+            <property
+                android:name="android.window.PROPERTY_COMPAT_ALLOW_ORIENTATION_OVERRIDE"
+                android:value="true" />
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -1053,6 +1053,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         super.onWindowFocusChanged(tieneFoco)
         // Al cerrar un cuadro el sistema devuelve las barras: se vuelven a esconder.
         if (tieneFoco) pantallaCompleta()
+        // Con la ventana ya lista, el giro del Modo Pokémon sí se aplica: al abrir la app la
+        // primera petición se perdía y el 9:16 quedaba acostado.
+        if (tieneFoco && modoTcg && !esPantallaCelular()) forzarGiroTcg(0)
     }
 
     /**
@@ -12243,12 +12246,48 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * reacomoda; en **celular** el programa va arriba y lo demás en pestañas (ver
      * [aplicarModoTcgCelular]).
      */
-    private fun aplicarModoTcg() {
-        requestedOrientation = if (tcgVertical) {
+    /**
+     * Insiste con el giro del Modo Pokémon hasta que la tablet queda como pide el formato.
+     *
+     * Se llama al armar el modo, al cambiar de formato y **cada vez que la pantalla gana el foco**
+     * (al abrir la app la primera petición se pierde: el sistema todavía no tiene la ventana y la
+     * tablet se quedaba acostada con el 9:16 elegido) (Jorge, 13/12/2026).
+     */
+    private fun forzarGiroTcg(intentos: Int) {
+        val quererDePie = tcgVertical
+        val dePieAhora = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        if (dePieAhora == quererDePie) return
+        requestedOrientation = if (quererDePie) {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         }
+        if (intentos < 8) {
+            b.cuerpo.postDelayed({ runCatching { forzarGiroTcg(intentos + 1) } }, 500)
+            return
+        }
+        // Se agotaron los intentos: **Android 16 ignora el giro** que pide la app en pantallas
+        // grandes (no hay forma de fijarlo, y en API 37 quitan del todo la opción). Se le pide a
+        // Jorge que gire la tablet, sin repetir el aviso cada vez (Jorge, 13/12/2026).
+        val ahora = SystemClock.elapsedRealtime()
+        if (ahora - ultimoAvisoGiro > 10_000) {
+            ultimoAvisoGiro = ahora
+            toast(
+                if (quererDePie) "Gira la tablet: el 9:16 se ve de pie"
+                else "Gira la tablet: el 16:9 se ve acostado"
+            )
+        }
+    }
+
+    /** Cuándo se avisó por última vez que hay que girar la tablet (para no repetirlo). */
+    private var ultimoAvisoGiro = 0L
+
+    private fun aplicarModoTcg() {
+        // Giro **forzado e insistente**: al elegir 9:16 la tablet tiene que quedar de pie aunque el
+        // sistema ignore la primera petición (Android 16 en pantallas grandes la ignora si la app no
+        // trae la excepción, y a veces la pierde si llega a media transición). Se pide y, si en
+        // 500 ms no giró, se vuelve a pedir (Jorge, 13/12/2026).
+        forzarGiroTcg(0)
         b.btnPlantillas.visibility = View.GONE
         b.btnTransiciones.visibility = View.GONE
         // El chip 9:16 / 16:9 **sí** se queda en este modo: es el interruptor del formato.
