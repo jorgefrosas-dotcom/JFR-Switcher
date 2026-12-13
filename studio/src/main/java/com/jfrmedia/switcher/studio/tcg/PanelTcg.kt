@@ -630,10 +630,10 @@ class PanelTcg(
             // El botón de elegir mazo es de los más usados: en la tablet acostada va más alto y con
             // letra grande, igual que «Pasar turno» (Jorge, 13/12/2026).
             val rellenoH = if (enColumna) 6f else 12f
-            val rellenoV = if (enColumna) 3f else 11f
+            val rellenoV = if (enColumna) 7f else 11f
             setPadding(dp(contexto, rellenoH), dp(contexto, rellenoV), dp(contexto, rellenoH), dp(contexto, rellenoV))
             background = caja(contexto, 0xFF1E222A.toInt(), 0xFF2C303A.toInt(), 10f)
-            if (!enColumna) minimumHeight = dp(contexto, 52f)
+            minimumHeight = dp(contexto, if (enColumna) 42f else 52f)
             setOnClickListener { escucha.onElegirMazo(lado) }
         }
         val iconosMazo = if (jugador.mazoId.isNotBlank()) iconos(jugador.mazoId) else emptyList()
@@ -644,8 +644,8 @@ class PanelTcg(
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 },
                 LinearLayout.LayoutParams(
-                    dp(contexto, if (enColumna) 24f else 34f),
-                    dp(contexto, if (enColumna) 24f else 34f)
+                    dp(contexto, if (enColumna) 28f else 34f),
+                    dp(contexto, if (enColumna) 28f else 34f)
                 ).apply {
                     rightMargin = dp(contexto, 8f)
                 }
@@ -655,7 +655,7 @@ class PanelTcg(
             TextView(contexto).apply {
                 val sinMazo = jugador.mazo.isBlank()
                 text = if (sinMazo) "＋ Elegir mazo" else jugador.mazo
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 11.5f else 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 13.5f else 15f)
                 setTextColor(if (sinMazo) 0xFF9AA0AA.toInt() else 0xFFECEEF2.toInt())
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
@@ -678,7 +678,7 @@ class PanelTcg(
             setPadding(0, dp(contexto, if (enColumna) 3f else 6f), 0, 0)
         }
         acciones.addView(
-            boton(contexto, "Pasar turno", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 11f else 15f) {
+            boton(contexto, "Pasar turno", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 13f else 15f) {
                 escucha.onPasarTurno()
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -686,7 +686,7 @@ class PanelTcg(
             }
         )
         acciones.addView(
-            boton(contexto, "Ganó " + jugador.nombre, 0xFF1A4A30.toInt(), 0xFFD6FFE8.toInt(), if (enColumna) 11f else 15f) {
+            boton(contexto, "Ganó " + jugador.nombre, 0xFF1A4A30.toInt(), 0xFFD6FFE8.toInt(), if (enColumna) 13f else 15f) {
                 escucha.onResultado(lado + 1)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -702,7 +702,7 @@ class PanelTcg(
         premios.addView(etiqueta(contexto, "Pokémon", 0xFF9AA0AA.toInt()))
         // `debilitados` cuenta las pokebolas ya gastadas, así que quitar una bola con el «−» suma
         // uno. Antes estaban al revés y había que apretar «+» para gastar (Jorge, 22/11/2026).
-        premios.addView(boton(contexto, "−", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 12f else 16f) {
+        premios.addView(boton(contexto, "−", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 15f else 16f) {
             escucha.onCambiarDebilitados(lado, +1)
         })
         val altoBolas = if (enColumna) 24f else 30f
@@ -714,7 +714,7 @@ class PanelTcg(
             },
             LinearLayout.LayoutParams(0, dp(contexto, altoBolas), 1f)
         )
-        premios.addView(boton(contexto, "+", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 12f else 16f) {
+        premios.addView(boton(contexto, "+", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 15f else 16f) {
             // Poner una pokebola de vuelta (un Pokémon menos debilitado).
             escucha.onCambiarDebilitados(lado, -1)
         })
@@ -734,7 +734,7 @@ class PanelTcg(
             fichas.addView(
                 TextView(contexto).apply {
                     text = nombres[i]
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 9.5f else 12f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 11f else 12f)
                     setTextColor(if (encendido) 0xFF121214.toInt() else 0xFF6C809E.toInt())
                     background = caja(
                         contexto,
@@ -742,7 +742,7 @@ class PanelTcg(
                         if (encendido) 0xFFFFFFFF.toInt() else 0xFF3E4E6E.toInt(),
                         11f
                     )
-                    val rellenoV = if (enColumna) 3f else 9f
+                    val rellenoV = if (enColumna) 7f else 9f
                     setPadding(dp(contexto, 9f), dp(contexto, rellenoV), dp(contexto, 9f), dp(contexto, rellenoV))
                     alpha = if (enTurno) 1f else 0.45f
                     setOnClickListener { if (enTurno) escucha.onCambiarChip(lado, i) }
@@ -789,9 +789,9 @@ class PanelTcg(
         background = caja(contexto, fondo, 0xFF343A46.toInt(), 13f)
         // En la tablet acostada las tarjetas son más altas: los botones suben de 4 a 8 dp de
         // relleno vertical y llevan alto mínimo, para pulsarlos cómodo con el dedo (Jorge, 13/12/2026).
-        val rellenoV = if (enColumna) 4f else 12f
+        val rellenoV = if (enColumna) 9f else 12f
         setPadding(dp(contexto, 8f), dp(contexto, rellenoV), dp(contexto, 8f), dp(contexto, rellenoV))
-        if (!enColumna) minHeight = dp(contexto, 52f)
+        minHeight = dp(contexto, if (enColumna) 40f else 52f)
         setOnClickListener { accion() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
