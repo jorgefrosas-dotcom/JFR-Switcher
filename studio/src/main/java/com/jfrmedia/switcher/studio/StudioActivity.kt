@@ -172,6 +172,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * del celular y del Modo Studio (Jorge, 26/11/2026).
      */
     private var tcgVertical = false
+
+    /**
+     * Se pidió el 9:16 con la tablet acostada: queda **pendiente** y entra solo cuando la tablet
+     * se ponga de pie (Android 16 no deja fijar la orientación, así que no se puede girar sola).
+     */
+    private var tcgVerticalPendiente: Boolean? = null
     private var estadoTcg = EstadoTcg()
     private var aplicandoRectTcg = false
     private var bannerTcg: CanvasItem? = null
@@ -959,6 +965,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         super.onConfigurationChanged(newConfig)
         // La tablet gira: al pasar a vertical entra el Modo Studio y al volver a horizontal sale.
         evaluarModoStudio()
+        // Si el 9:16 estaba esperando a que la tablet se pusiera de pie, entra ahora.
+        if (modoTcg && tcgVerticalPendiente == true && dePieAhora() && !tcgVertical) {
+            tcgVerticalPendiente = null
+            cambiarOrientacion(true)
+        }
+        // Al revés: si estaba en 9:16 y la tablet se acuesta, el 9:16 ya no se ve bien; se pasa a
+        // 16:9 para no dejar el formato descolocado (Jorge, 13/12/2026).
+        if (modoTcg && tcgVertical && !dePieAhora() && !sesionEnCurso()) {
+            pasarA169Temporal()
+        }
         // Modo Pokémon TCG: el manifiesto se queda con el cambio de configuración, así que la
         // pantalla NO se recrea sola. Hay que volver a armar el modo con las medidas nuevas (si la
         // app se abrió con la tablet vertical, la primera medida sale en vertical y no sirve).
@@ -5143,6 +5159,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (vertical || modoStudio || modoTcg) b.txtEtiquetaPrograma.text = "PROGRAMA"
     }
 
+    /**
+     * true si la **ventana** está de pie. Se mide por el tamaño y no por `configuration.orientation`
+     * porque al abrir la app esa configuración llega un momento con el valor anterior (decía «de
+     * pie» con la tablet acostada y el 9:16 se colaba).
+     */
+    private fun dePieAhora(): Boolean {
+        val m = resources.displayMetrics
+        return m.heightPixels > m.widthPixels
+    }
+
     private fun cambiarOrientacion(nuevoVertical: Boolean) {
         // Modo Gaming: el programa es siempre 16:9, así que el chip no cambia nada.
         if (modoGaming) {
@@ -5176,6 +5202,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 return
             }
             if (tcgVertical == nuevoVertical) return
+            // El 9:16 solo entra con la tablet **de pie**. Si se pide acostada, no se cambia nada y
+            // se recuerda la elección: en cuanto Jorge gire la tablet, el formato entra solo. Antes
+            // se cambiaba igual y el 9:16 se veía descolocado en una pantalla acostada
+            // (Android 16 no deja fijar la orientación) (Jorge, 13/12/2026).
+            if (nuevoVertical && !dePieAhora()) {
+                tcgVerticalPendiente = true
+                toast("Gira la tablet: el 9:16 entra cuando esté de pie")
+                return
+            }
+            tcgVerticalPendiente = null
             tcgVertical = nuevoVertical
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean(CLAVE_TCG_VERTICAL, tcgVertical).apply()
@@ -12255,8 +12291,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private fun forzarGiroTcg(intentos: Int) {
         val quererDePie = tcgVertical
-        val dePieAhora = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        if (dePieAhora == quererDePie) return
+        if (dePieAhora() == quererDePie) return
         requestedOrientation = if (quererDePie) {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
@@ -12282,12 +12317,31 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Cuándo se avisó por última vez que hay que girar la tablet (para no repetirlo). */
     private var ultimoAvisoGiro = 0L
 
+    /**
+     * Muestra el 16:9 porque la tablet está acostada, **sin borrar** la preferencia del 9:16: queda
+     * pendiente y vuelve solo al poner la tablet de pie.
+     */
+    private fun pasarA169Temporal() {
+        if (!tcgVertical) return
+        tcgVertical = false
+        tcgVerticalPendiente = true
+        aplicarModoTcg()
+        actualizarInfoLienzo()
+        actualizarCandadoOrientacion()
+    }
+
     private fun aplicarModoTcg() {
         // Giro **forzado e insistente**: al elegir 9:16 la tablet tiene que quedar de pie aunque el
         // sistema ignore la primera petición (Android 16 en pantallas grandes la ignora si la app no
         // trae la excepción, y a veces la pierde si llega a media transición). Se pide y, si en
         // 500 ms no giró, se vuelve a pedir (Jorge, 13/12/2026).
         forzarGiroTcg(0)
+        // Si venía guardado el 9:16 pero la tablet está acostada, se muestra 16:9 y el 9:16 queda
+        // pendiente (sin pisar la preferencia): al ponerla de pie vuelve solo (Jorge, 13/12/2026).
+        if (tcgVertical && !dePieAhora() && !sesionEnCurso()) {
+            tcgVertical = false
+            tcgVerticalPendiente = true
+        }
         b.btnPlantillas.visibility = View.GONE
         b.btnTransiciones.visibility = View.GONE
         // El chip 9:16 / 16:9 **sí** se queda en este modo: es el interruptor del formato.
