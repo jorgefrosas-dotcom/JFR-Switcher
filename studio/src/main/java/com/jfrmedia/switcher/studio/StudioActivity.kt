@@ -3340,6 +3340,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // Si el equipo pausa el video al minimizar la app, se reanuda solo: así no se graba congelado.
         vigilarVideoEnSegundoPlano()
         com.jfrmedia.switcher.studio.stream.EmisionService.iniciar(this)
+        // En Gaming la escena se compone sobre el monitor de programa: se bloquea mientras hay sesión.
+        actualizarEdicionGaming()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -3359,6 +3361,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         } else {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER
         }
+        actualizarEdicionGaming()
         avaliarDisenoTrasSesion()
     }
 
@@ -7225,7 +7228,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             ondaAudio?.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
-            if (!esPantallaCelular()) {
+            if (!esPantallaCelular() && !modoGaming) {
                 // Tablet acostada: en la pantalla nueva sobraba un cuarto de alto abajo. Ahí se
                 // quedan **siempre a la vista** el monitor de audio (al pie de las fuentes) y el
                 // estado del equipo (al pie del programa): en horizontal vivían escondidos tras la
@@ -9426,7 +9429,28 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         )
 
-        // 3) Los dos monitores, uno al lado del otro y a todo lo ancho.
+        // 3) Monitores. En **Gaming va uno solo**: el de PROGRAMA es el lienzo de siempre (el mismo
+        // que se graba y se transmite), así Jorge compone directo sobre lo que sale al aire, como en
+        // el Modo Studio (Jorge, 13/12/2026).
+        if (modoGaming) {
+            val colPrograma = columnaMonitor("PROGRAMA")
+            (b.canvasHost.parent as? ViewGroup)?.removeView(b.canvasHost)
+            b.canvasHost.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            colPrograma.addView(b.canvasHost)
+            // La foto es del programa: el botón va sobre este monitor.
+            (b.btnPhoto.parent as? ViewGroup)?.removeView(b.btnPhoto)
+            b.canvasHost.addView(b.btnPhoto)
+            cuerpo.addView(
+                colPrograma,
+                LinearLayout.LayoutParams(
+                    (resources.displayMetrics.widthPixels * 0.72f).toInt(),
+                    0,
+                    2.0f
+                ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            )
+        } else {
         val fila = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -9434,9 +9458,6 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         filaMonitores = fila
         // Los monitores se llevan la mayor parte del alto (era 1.2 contra 1 de las tarjetas).
-        // En Gaming la franja de fuentes también tiene que verse completa: además de repartir el
-        // alto, los dos monitores se achican a lo ancho (84 % de la pantalla) para que no se coman
-        // todo el alto con su 16:9.
         val anchoMonitores = if (modoGaming) {
             (resources.displayMetrics.widthPixels * 0.84f).toInt()
         } else {
@@ -9520,6 +9541,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             colPrograma,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         )
+        } // fin del armado de dos monitores (todo lo que no es Gaming)
 
         // 4) En 16:9 los botones van debajo de los dos monitores, con «Transicionar» en el centro.
         // En Gaming esa fila no va: ahí manda la fila de composiciones (que trae su propio ⇄).
@@ -9539,7 +9561,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             moverBotonesAFila(filaBotones)
         }
 
-        // 4.b) Modo Gaming: solo el botón de transición (las escenas las arma Jorge a mano).
+        // 4.b) Modo Gaming: fila de botones para armar la escena (ya sin «Transicionar»: hay un solo
+        // monitor, lo que se compone es lo que sale al aire).
         if (modoGaming) {
             cuerpo.addView(
                 filaTransicionGaming(),
@@ -9558,7 +9581,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
-                if (modoGaming) 1.5f else 0.8f
+                if (modoGaming) 1.55f else 0.8f
             )
         )
 
@@ -9685,21 +9708,6 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(8.dp, 4.dp, 8.dp, 2.dp)
         }
-        val boton = TextView(this).apply {
-            text = "⇄  TRANSICIONAR"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.bg_root))
-            setBackgroundResource(R.drawable.bg_pill_accent)
-            setPadding(10.dp, 8.dp, 10.dp, 8.dp)
-            setOnClickListener { transicionar() }
-        }
-        fila.addView(
-            boton,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = 6.dp
-            }
-        )
         // Agregar a la escena sin bajar por el panel: **cámara nueva**, texto, overlay (imagen/logo)
         // y medios. «＋ Cámara» abre el mismo cuadro del QR que el Modo Studio: en Gaming no había
         // forma de emparejar un celular sin salir del modo (Jorge, 13/12/2026).
@@ -9713,14 +9721,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             fila.addView(
                 TextView(this).apply {
                     text = rotulo
-                    textSize = 12f
+                    textSize = 13.5f
                     gravity = Gravity.CENTER
                     setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
                     setBackgroundResource(R.drawable.bg_chip)
-                    setPadding(8.dp, 8.dp, 8.dp, 8.dp)
+                    setPadding(8.dp, 6.dp, 8.dp, 6.dp)
                     setOnClickListener { accion() }
                 },
-                LinearLayout.LayoutParams(118.dp, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                LinearLayout.LayoutParams(0, 44.dp, 1f).apply {
                     marginEnd = 6.dp
                 }
             )
@@ -9735,7 +9743,23 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * recuadros en las esquinas). Después Jorge la arrastra, la estira o le hace zoom con el dedo,
      * como en el Modo Studio, y pasa el resultado al aire con «Transicionar».
      */
+    /**
+     * En Gaming la escena se edita **sobre el monitor de programa**, así que mientras hay grabación o
+     * transmisión la edición se bloquea: mover, estirar y quitar fuentes queda para cuando no se está
+     * al aire (Jorge, 13/12/2026).
+     */
+    private fun actualizarEdicionGaming() {
+        if (!modoGaming) return
+        val puede = !sesionEnCurso()
+        runCatching { b.canvas.moverCamaras = puede }
+        runCatching { b.canvas.editable = puede }
+    }
+
     private fun agregarFuenteGaming(slot: Int) {
+        if (sesionEnCurso()) {
+            toast("Detén la grabación para cambiar la escena")
+            return
+        }
         val escena = b.canvas.scene
         val existente = escena.camAt(slot)
         if (existente != null) {
