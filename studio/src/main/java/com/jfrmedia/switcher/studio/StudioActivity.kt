@@ -1887,6 +1887,17 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         val origen = hub.session(desde)
         val destino = hub.session(hasta)
         if (origen == null && destino == null) return
+        // 1) Soltar las pistas de los DOS huecos en los dos monitores **antes** de mover. Si no, el
+        //    monitor del hueco viejo seguía recibiendo los cuadros de la cámara movida (se veía la
+        //    misma imagen en Jugador 1 y en Mesa) y el hueco nuevo arrastraba el último cuadro.
+        val pistaOrigen = origen?.videoTrack
+        val pistaDestino = destino?.videoTrack
+        listOfNotNull(b.canvas, monitorPrograma).forEach { monitor ->
+            runCatching { monitor.detachTrack(desde, pistaOrigen) }
+            runCatching { monitor.detachTrack(hasta, pistaDestino) }
+            runCatching { monitor.olvidarHueco(desde) }
+            runCatching { monitor.olvidarHueco(hasta) }
+        }
         hub.mover(desde, hasta)
         origen?.slot = hasta
         destino?.slot = desde
@@ -8895,7 +8906,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * el **60 % central** sin recortar de más (Jorge, 23/11/2026).
      */
     private fun aplicarOrientacionCamarasTcg() {
-        val pedido = mapOf(0 to true, 1 to true, 2 to false, 3 to false)
+        // En 9:16 la tablet está de pie y **todas** las cámaras van verticales. Pedirle «horizontal»
+        // a la mesa hacía que el celular mandara el cuadro con otra rotación y en el programa se
+        // viera **acostado** (Jorge, 13/12/2026). En 16:9 se queda como estaba: jugadores verticales
+        // y mesa/ambiente horizontales, que es la forma de sus recuadros.
+        val pedido = if (tcgVertical) {
+            mapOf(0 to true, 1 to true, 2 to true, 3 to true)
+        } else {
+            mapOf(0 to true, 1 to true, 2 to false, 3 to false)
+        }
         hub.all().forEach { session ->
             val vertical = pedido[session.slot] ?: false
             if (session.verticalPropio != vertical) {

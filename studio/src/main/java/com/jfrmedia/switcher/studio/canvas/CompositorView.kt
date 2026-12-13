@@ -990,6 +990,20 @@ class CompositorView @JvmOverloads constructor(
         requestRender()
     }
 
+    /**
+     * Olvida por completo un hueco: suelta el puente de cuadros y marca su textura como vacía.
+     *
+     * Se usa al **mover una cámara a otro hueco**: si no, el hueco viejo seguía recibiendo cuadros
+     * de la cámara movida (se veía la misma imagen en dos puestos) y el hueco nuevo se quedaba con
+     * el último cuadro pegado, como congelado (Jorge, 13/12/2026).
+     */
+    fun olvidarHueco(slot: Int) {
+        runCatching { bridges.getOrNull(slot)?.detach(null) }
+        if (slot in bridges.indices) bridges[slot] = null
+        runCatching { textures.getOrNull(slot)?.olvidarCuadro() }
+        requestRender()
+    }
+
     private fun bridge(slot: Int): FrameBridge =
         bridges[slot] ?: FrameBridge(slot, this).also { bridges[slot] = it }
 

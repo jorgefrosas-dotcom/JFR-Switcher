@@ -332,6 +332,18 @@ class SourceTexture {
     var hasData = false
         private set
 
+    /**
+     * Marca la textura como vacía sin liberarla: el hueco se deja de dibujar hasta que llegue un
+     * cuadro nuevo. Se usa al **mover una cámara a otro hueco**, para que el puesto que queda libre
+     * no siga mostrando el último cuadro (Jorge, 13/12/2026).
+     */
+    fun olvidarCuadro() {
+        hasData = false
+        lastW = -1
+        lastH = -1
+        lastRot = -1
+    }
+
     private var packBuf: ByteBuffer? = null
     private val allocated = BooleanArray(1)
 
