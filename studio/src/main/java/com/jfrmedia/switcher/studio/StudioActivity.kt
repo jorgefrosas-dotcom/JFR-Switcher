@@ -3783,7 +3783,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 // (la de la tablet no: esa vive en su propio hueco).
                 if (index != LocalCam.SLOT) {
                     tile.setOnLongClickListener {
-                        dialogoMoverCamara(index)
+                        if (modoGaming) menuFuenteGaming(index) else dialogoMoverCamara(index)
                         true
                     }
                 }
@@ -9980,6 +9980,65 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         toast("${escena.nombre} al aire")
     }
 
+    /** Quita de la escena lo que esté seleccionado en el monitor (cámara, texto, overlay o medio). */
+    private fun quitarSeleccionGaming() {
+        if (sesionEnCurso()) {
+            toast("Detén la grabación para cambiar la escena")
+            return
+        }
+        val escena = b.canvas.scene
+        val id = escena.selectedId
+        val seleccionado = id?.let { buscado -> escena.items.firstOrNull { it.id == buscado } }
+        if (seleccionado == null) {
+            toast("Toca primero la fuente en el monitor para seleccionarla")
+            return
+        }
+        when (seleccionado) {
+            is CamItem -> quitarCamaraDelLienzo(seleccionado)
+            else -> escena.remove(seleccionado)
+        }
+        escena.selectedId = null
+        b.canvas.requestRender()
+        refreshEscenasGaming()
+        toast("Fuente quitada de la escena")
+    }
+
+    /** Menú de una tarjeta de cámara en Gaming: quitarla de la escena o moverla de hueco. */
+    private fun menuFuenteGaming(slot: Int) {
+        val enEscena = b.canvas.scene.camAt(slot) != null
+        val opciones = if (enEscena) {
+            arrayOf("Quitar de la escena", "Mover a otro hueco", "Cancelar")
+        } else {
+            arrayOf("Mover a otro hueco", "Cancelar")
+        }
+        cuadroALaIzquierda(
+            AlertDialog.Builder(this)
+                .setTitle(nombreFuente(slot))
+                .setItems(opciones) { _, cual ->
+                    when {
+                        enEscena && cual == 0 -> quitarFuenteGaming(slot)
+                        cual == (if (enEscena) 1 else 0) -> dialogoMoverCamara(slot)
+                    }
+                }
+                .show(),
+            alContenido = true
+        )
+    }
+
+    /** Saca una cámara de la escena al aire (la cámara sigue conectada para las demás escenas). */
+    private fun quitarFuenteGaming(slot: Int) {
+        if (sesionEnCurso()) {
+            toast("Detén la grabación para cambiar la escena")
+            return
+        }
+        val item = b.canvas.scene.camAt(slot) ?: return
+        quitarCamaraDelLienzo(item)
+        b.canvas.scene.selectedId = null
+        b.canvas.requestRender()
+        refreshEscenasGaming()
+        toast("${nombreFuente(slot)} fuera de la escena")
+    }
+
     /** Vuelve a enganchar el video de las cámaras en la escena que acaba de entrar. */
     private fun reengancharEscena() {
         runCatching {
@@ -10012,7 +10071,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             "＋ Cámara" to { showPairing() },
             "＋ Texto" to { dialogoTexto() },
             "＋ Overlay" to { pickImage.launch(arrayOf("image/*")) },
-            "＋ Medio" to { pickMedia.launch(arrayOf("image/*", "video/*")) }
+            "＋ Medio" to { pickMedia.launch(arrayOf("image/*", "video/*")) },
+            // Quita del lienzo la fuente que esté seleccionada (cámara, texto, overlay o medio).
+            "－ Fuente" to { quitarSeleccionGaming() }
         )
         extras.forEach { (rotulo, accion) ->
             fila.addView(
