@@ -670,7 +670,7 @@ class PanelTcg(
             setPadding(0, dp(contexto, if (enColumna) 3f else 6f), 0, 0)
         }
         acciones.addView(
-            boton(contexto, "Pasar turno", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), 11f) {
+            boton(contexto, "Pasar turno", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 11f else 15f) {
                 escucha.onPasarTurno()
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -678,7 +678,7 @@ class PanelTcg(
             }
         )
         acciones.addView(
-            boton(contexto, "Ganó " + jugador.nombre, 0xFF1A4A30.toInt(), 0xFFD6FFE8.toInt(), 11f) {
+            boton(contexto, "Ganó " + jugador.nombre, 0xFF1A4A30.toInt(), 0xFFD6FFE8.toInt(), if (enColumna) 11f else 15f) {
                 escucha.onResultado(lado + 1)
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -694,7 +694,7 @@ class PanelTcg(
         premios.addView(etiqueta(contexto, "Pokémon", 0xFF9AA0AA.toInt()))
         // `debilitados` cuenta las pokebolas ya gastadas, así que quitar una bola con el «−» suma
         // uno. Antes estaban al revés y había que apretar «+» para gastar (Jorge, 22/11/2026).
-        premios.addView(boton(contexto, "−", 0xFF23262E.toInt(), 0xFFECEEF2.toInt()) {
+        premios.addView(boton(contexto, "−", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 12f else 16f) {
             escucha.onCambiarDebilitados(lado, +1)
         })
         val altoBolas = if (enColumna) 24f else 30f
@@ -706,7 +706,7 @@ class PanelTcg(
             },
             LinearLayout.LayoutParams(0, dp(contexto, altoBolas), 1f)
         )
-        premios.addView(boton(contexto, "+", 0xFF23262E.toInt(), 0xFFECEEF2.toInt()) {
+        premios.addView(boton(contexto, "+", 0xFF23262E.toInt(), 0xFFECEEF2.toInt(), if (enColumna) 12f else 16f) {
             // Poner una pokebola de vuelta (un Pokémon menos debilitado).
             escucha.onCambiarDebilitados(lado, -1)
         })
@@ -726,7 +726,7 @@ class PanelTcg(
             fichas.addView(
                 TextView(contexto).apply {
                     text = nombres[i]
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 9.5f else 12f)
                     setTextColor(if (encendido) 0xFF121214.toInt() else 0xFF6C809E.toInt())
                     background = caja(
                         contexto,
@@ -734,27 +734,27 @@ class PanelTcg(
                         if (encendido) 0xFFFFFFFF.toInt() else 0xFF3E4E6E.toInt(),
                         11f
                     )
-                    setPadding(dp(contexto, 7f), dp(contexto, 3f), dp(contexto, 7f), dp(contexto, 3f))
+                    val rellenoV = if (enColumna) 3f else 9f
+                    setPadding(dp(contexto, 9f), dp(contexto, rellenoV), dp(contexto, 9f), dp(contexto, rellenoV))
                     alpha = if (enTurno) 1f else 0.45f
                     setOnClickListener { if (enTurno) escucha.onCambiarChip(lado, i) }
                 },
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { leftMargin = dp(contexto, 5f) }
+                ).apply { leftMargin = dp(contexto, 6f) }
             )
         }
         fila.addView(fichas)
 
-        // En la tablet acostada las tarjetas son altas (van al mismo ancho que el monitor y se
-        // llevan el alto que sobra): las filas se reparten ese alto en partes iguales, así los
-        // botones quedan cómodos y la tarjeta no se ve a medio llenar (Jorge, 13/12/2026).
+        // En la tablet acostada la tarjeta es alta: el contenido se centra en vertical con dos
+        // separadores que se reparten el alto. Antes cada fila se estiraba a partes iguales y los
+        // botones quedaban recortados por su fila (Jorge, 13/12/2026).
         if (!enColumna) {
-            for (i in 0 until fila.childCount) {
-                fila.getChildAt(i).layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-                )
-            }
+            val separadorArriba = android.view.View(contexto)
+            val separadorAbajo = android.view.View(contexto)
+            fila.addView(separadorArriba, 0, LinearLayout.LayoutParams(1, 0, 1f))
+            fila.addView(separadorAbajo, LinearLayout.LayoutParams(1, 0, 1f))
         }
     }
 
@@ -781,9 +781,9 @@ class PanelTcg(
         background = caja(contexto, fondo, 0xFF343A46.toInt(), 13f)
         // En la tablet acostada las tarjetas son más altas: los botones suben de 4 a 8 dp de
         // relleno vertical y llevan alto mínimo, para pulsarlos cómodo con el dedo (Jorge, 13/12/2026).
-        val rellenoV = if (enColumna) 4f else 8f
+        val rellenoV = if (enColumna) 4f else 12f
         setPadding(dp(contexto, 8f), dp(contexto, rellenoV), dp(contexto, 8f), dp(contexto, rellenoV))
-        if (!enColumna) minHeight = dp(contexto, 34f)
+        if (!enColumna) minHeight = dp(contexto, 52f)
         setOnClickListener { accion() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
