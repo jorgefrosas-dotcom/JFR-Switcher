@@ -627,8 +627,13 @@ class PanelTcg(
         val filaMazo = LinearLayout(contexto).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(contexto, 6f), dp(contexto, 3f), dp(contexto, 6f), dp(contexto, 3f))
+            // El botón de elegir mazo es de los más usados: en la tablet acostada va más alto y con
+            // letra grande, igual que «Pasar turno» (Jorge, 13/12/2026).
+            val rellenoH = if (enColumna) 6f else 12f
+            val rellenoV = if (enColumna) 3f else 11f
+            setPadding(dp(contexto, rellenoH), dp(contexto, rellenoV), dp(contexto, rellenoH), dp(contexto, rellenoV))
             background = caja(contexto, 0xFF1E222A.toInt(), 0xFF2C303A.toInt(), 10f)
+            if (!enColumna) minimumHeight = dp(contexto, 52f)
             setOnClickListener { escucha.onElegirMazo(lado) }
         }
         val iconosMazo = if (jugador.mazoId.isNotBlank()) iconos(jugador.mazoId) else emptyList()
@@ -638,8 +643,11 @@ class PanelTcg(
                     setImageBitmap(bmp)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 },
-                LinearLayout.LayoutParams(dp(contexto, 24f), dp(contexto, 24f)).apply {
-                    rightMargin = dp(contexto, 6f)
+                LinearLayout.LayoutParams(
+                    dp(contexto, if (enColumna) 24f else 34f),
+                    dp(contexto, if (enColumna) 24f else 34f)
+                ).apply {
+                    rightMargin = dp(contexto, 8f)
                 }
             )
         }
@@ -647,7 +655,7 @@ class PanelTcg(
             TextView(contexto).apply {
                 val sinMazo = jugador.mazo.isBlank()
                 text = if (sinMazo) "＋ Elegir mazo" else jugador.mazo
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 11.5f else 15f)
                 setTextColor(if (sinMazo) 0xFF9AA0AA.toInt() else 0xFFECEEF2.toInt())
                 isSingleLine = true
                 ellipsize = TextUtils.TruncateAt.END
