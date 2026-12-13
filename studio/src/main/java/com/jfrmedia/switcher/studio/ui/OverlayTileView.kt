@@ -44,6 +44,12 @@ class OverlayTileView @JvmOverloads constructor(
         requestLayout()
     }
 
+    /** Forma exacta de la tarjeta (en Modo Gaming van planas para que quepan las tres franjas). */
+    fun modoAspecto(valor: Float) {
+        aspect = valor
+        requestLayout()
+    }
+
     fun bind(item: ImageItem, selected: Boolean, onTap: () -> Unit, onDelete: () -> Unit) {
         thumb.setImageBitmap(item.bitmap)
         name.text = item.label

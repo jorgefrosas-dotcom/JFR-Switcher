@@ -37,6 +37,11 @@ class PanelTcg(
     private val iconos: (String) -> List<Bitmap> = { emptyList() },
     /** true = las dos tarjetas van en columna, una debajo de otra (Modo Pokémon en 9:16). */
     private val enColumna: Boolean = false,
+    /**
+     * true = el recuadro de herramientas es una **banda a todo lo ancho** (tablet acostada):
+     * cronómetro, espectadores y comentarios lado a lado, con lugar para varios comentarios.
+     */
+    private val bandaAncha: Boolean = false,
 ) {
 
     interface Escucha {
@@ -114,7 +119,11 @@ class PanelTcg(
     /** Columna de herramientas (turno, resultado y herramientas) para ponerla al lado del monitor. */
     val vistaHerramientas: View get() = centro
 
+    /** Última partida pintada: de aquí sale el **turno** que se muestra en la franja de 9:16. */
+    private var ultimoEstado: EstadoTcg? = null
+
     fun refrescar(estado: EstadoTcg) {
+        ultimoEstado = estado
         pintarTarjeta(tarjetaUno, estado, 0)
         pintarTarjeta(tarjetaDos, estado, 1)
         pintarComentarios()
@@ -172,6 +181,11 @@ class PanelTcg(
         val c = centro
         val contexto = c.context
         c.removeAllViews()
+        // En la tablet acostada la franja es ancha: se reparte en tres bloques lado a lado.
+        if (bandaAncha) {
+            pintarBandaAncha()
+            return
+        }
         c.orientation = LinearLayout.VERTICAL
         c.background = caja(contexto, 0xFF16181E.toInt(), 0xFF2C303A.toInt(), 12f)
         c.setPadding(dp(contexto, 10f), dp(contexto, 8f), dp(contexto, 10f), dp(contexto, 8f))
@@ -190,7 +204,8 @@ class PanelTcg(
         filaCrono.addView(rotuloCrono)
         val valorCrono = TextView(contexto).apply {
             text = "00:00"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            // En 9:16 el reloj va grande: Jorge lo mira de lejos mientras comenta.
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (enColumna) 30f else 20f)
             setTextColor(0xFFFFD21F.toInt())
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.DEFAULT_BOLD.style)
             setPadding(dp(contexto, 8f), 0, dp(contexto, 6f), 0)
@@ -229,6 +244,25 @@ class PanelTcg(
         c.addView(filaCrono)
         cronoTexto = valorCrono
         cronoBoton = botonCrono
+
+        // En 9:16 se dice **de quién es el turno** junto al reloj: se ve de lejos en el stream.
+        if (enColumna) {
+            val partida = ultimoEstado
+            val nombre = when {
+                partida == null -> ""
+                partida.turno == 0 -> partida.uno.nombre
+                else -> partida.dos.nombre
+            }
+            c.addView(
+                TextView(contexto).apply {
+                    text = if (nombre.isBlank()) "TURNO" else "TURNO · $nombre"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextColor(0xFFFF6B35.toInt())
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(0, dp(contexto, 2f), 0, dp(contexto, 6f))
+                }
+            )
+        }
 
         c.addView(
             TextView(contexto).apply {
@@ -355,6 +389,198 @@ class PanelTcg(
                 .setDuration(260L)
                 .start()
         }
+    }
+
+    /**
+     * Franja de herramientas **a todo lo ancho** (tablet acostada, 16:9).
+     *
+     * Antes esta zona quedaba vacía debajo de las tarjetas de jugador, y los comentarios vivían en
+     * una columnita de 208 dp al lado del monitor: se leían mal y había que esperar a que bajaran.
+     * Ahora el ancho se reparte en tres bloques —cronómetro, espectadores y comentarios— y entran
+     * varios comentarios completos de un golpe (Jorge, 13/12/2026).
+     */
+    private fun pintarBandaAncha() {
+        val c = centro
+        val contexto = c.context
+        c.orientation = LinearLayout.HORIZONTAL
+        c.background = caja(contexto, 0xFF16181E.toInt(), 0xFF2C303A.toInt(), 12f)
+        c.setPadding(dp(contexto, 14f), dp(contexto, 6f), dp(contexto, 14f), dp(contexto, 6f))
+
+        fun rotulo(t: String) = TextView(contexto).apply {
+            text = t
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextColor(0xFF9AA0AA.toInt())
+        }
+
+        // 1) Cronómetro grande, con sus dos botones.
+        val colCrono = LinearLayout(contexto).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(contexto, 18f), 0)
+        }
+        colCrono.addView(rotulo("PARTIDA"))
+        val filaCrono = LinearLayout(contexto).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val valorCrono = TextView(contexto).apply {
+            text = "00:00"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
+            setTextColor(0xFFFFD21F.toInt())
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.DEFAULT_BOLD.style)
+            isSingleLine = true
+            maxLines = 1
+        }
+        filaCrono.addView(valorCrono)
+        val botonCrono = TextView(contexto).apply {
+            text = if (cronoCorriendo) "⏸" else "▶"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(contexto, 10f), dp(contexto, 4f), dp(contexto, 10f), dp(contexto, 4f))
+            background = caja(contexto, 0xFF2C303A.toInt(), 0xFF3E4552.toInt(), 8f)
+            setOnClickListener { escucha.onCronometro(!cronoCorriendo) }
+        }
+        filaCrono.addView(
+            botonCrono,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(contexto, 8f) }
+        )
+        val botonReiniciar = TextView(contexto).apply {
+            text = "⟲"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(0xFFE0E4EC.toInt())
+            setPadding(dp(contexto, 9f), dp(contexto, 4f), dp(contexto, 9f), dp(contexto, 4f))
+            setOnClickListener { escucha.onCronometro(false) }
+        }
+        filaCrono.addView(
+            botonReiniciar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(contexto, 6f) }
+        )
+        colCrono.addView(filaCrono)
+        cronoTexto = valorCrono
+        cronoBoton = botonCrono
+        c.addView(
+            colCrono,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // 2) Espectadores.
+        val colVista = LinearLayout(contexto).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(contexto, 18f), 0, dp(contexto, 18f), 0)
+        }
+        colVista.addView(rotulo("ESPECTADORES"))
+        val sinDatos = espectadores.isBlank()
+        colVista.addView(
+            TextView(contexto).apply {
+                text = if (sinDatos) "sin conexión" else espectadores
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (sinDatos) 14f else 34f)
+                setTextColor(if (sinDatos) 0xFF6E7686.toInt() else 0xFF58C88C.toInt())
+                typeface = Typeface.DEFAULT_BOLD
+            }
+        )
+        if (!sinDatos) {
+            if (detalleEspectadores.isNotBlank()) {
+                colVista.addView(
+                    TextView(contexto).apply {
+                        text = detalleEspectadores
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                        setTextColor(0xFFB9C2D2.toInt())
+                    }
+                )
+            }
+            colVista.addView(
+                TextView(contexto).apply {
+                    text = "viendo ahora"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    setTextColor(0xFF9AA0AA.toInt())
+                }
+            )
+        }
+        c.addView(
+            colVista,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // 3) Comentarios: se llevan todo el ancho que sobra.
+        val colCom = LinearLayout(contexto).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(contexto, 6f), 0, 0, 0)
+        }
+        colCom.addView(rotulo("COMENTARIOS · EN VIVO"))
+        if (comentarios.isEmpty()) {
+            colCom.addView(
+                TextView(contexto).apply {
+                    text = if (sinDatos) {
+                        "Toca «Conectar» y pega el token de la Página para ver aquí los espectadores y los comentarios del stream."
+                    } else {
+                        "Todavía no hay comentarios."
+                    }
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTextColor(0xFF6E7686.toInt())
+                }
+            )
+        } else {
+            val columna = LinearLayout(contexto).apply { orientation = LinearLayout.VERTICAL }
+            comentarios.forEach { par ->
+                val fila = LinearLayout(contexto).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, 0, 0, dp(contexto, 4f))
+                }
+                val cabecera = LinearLayout(contexto).apply { orientation = LinearLayout.HORIZONTAL }
+                val deYoutube = par.origen.equals("YouTube", ignoreCase = true)
+                cabecera.addView(
+                    TextView(contexto).apply {
+                        text = if (deYoutube) "YT" else "FB"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                        setTextColor(if (deYoutube) 0xFFFF6B6B.toInt() else 0xFF96BEFF.toInt())
+                        typeface = Typeface.DEFAULT_BOLD
+                        setPadding(0, 0, dp(contexto, 5f), 0)
+                    }
+                )
+                if (par.autor.isNotBlank() && par.autor != "Alguien") {
+                    cabecera.addView(
+                        TextView(contexto).apply {
+                            text = par.autor
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                            setTextColor(0xFFD7DCE6.toInt())
+                            typeface = Typeface.DEFAULT_BOLD
+                        }
+                    )
+                }
+                fila.addView(cabecera)
+                fila.addView(
+                    TextView(contexto).apply {
+                        text = par.texto
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextColor(0xFFECEEF2.toInt())
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
+                )
+                columna.addView(fila)
+            }
+            colCom.addView(
+                android.widget.ScrollView(contexto).apply { addView(columna) },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            )
+        }
+        c.addView(
+            colCom,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        )
     }
 
     // ------------------------------------------------------------------ tarjetas

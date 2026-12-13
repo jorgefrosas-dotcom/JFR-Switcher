@@ -183,6 +183,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private var panelTcg: PanelTcg? = null
 
     /**
+     * Franja de herramientas del Modo Pokémon a todo lo ancho (solo en 16:9 de tablet): reloj,
+     * espectadores y comentarios. En esa franja antes solo había vacío.
+     */
+    private var bandaTcg: LinearLayout? = null
+
+    /**
      * Bloque **fijo** con los botones de la partida (Evento, Partida nueva, Empate, Reiniciar,
      * Banner, ＋ Cámara) cuando el modo está en 9:16: ahí las cámaras son más grandes y, dentro del
      * deslizable, los botones quedaban fuera de la vista (Jorge, 26/11/2026).
@@ -248,6 +254,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private val aspectoFuente: Float
         get() = when {
+            // Gaming: las tres franjas (cámaras, overlays y medios) van en una tira **plana**.
+            // Con la forma 16:9 no caben las tres en el alto que dejan los monitores y la de
+            // medios quedaba cortada (Lenovo Yoga Tab, 13/12/2026).
+            modoGaming -> 2.4f
             !lienzoVertical -> 16f / 9f
             modoStudio -> 3f / 4f
             else -> 9f / 16f
@@ -4180,6 +4190,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                         val item = imagenes[index - 1]
                         val tile = OverlayTileView(this)
                         tile.modoVertical(lienzoVertical)
+                        // En Gaming la tarjeta sigue la tira plana de las fuentes.
+                        if (modoGaming) tile.modoAspecto(aspectoFuente)
                         tile.bind(
                             item = item,
                             selected = b.canvas.scene.selectedId == item.id,
@@ -6683,7 +6695,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 (b.filaVideo.getChildAt(b.filaVideo.childCount - 1) as LinearLayout).addView(v)
             }
             // El deslizable no se muestra: cada botón abre su propio cuadro de ajuste.
-            b.panelAjuste.visibility = View.GONE
+            // En la pantalla nueva (Lenovo Yoga Tab) sobra alto en la columna: el deslizable se
+            // queda **siempre a la vista** debajo de los botones, sin abrir nada.
+            b.panelAjuste.visibility = View.VISIBLE
             b.slotIzquierdo.addView(
                 caja,
                 LinearLayout.LayoutParams(
@@ -7044,7 +7058,6 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             }
             actualizarEntradaAudio()
         } else {
-            estado?.visibility = View.GONE
             txtFormatoAudio?.visibility = View.VISIBLE
             txtAyudaAudio?.text = "Verde < −12 dB · naranja −12 a −3 · rojo > −3 · CLIP = entrada al máximo. " +
                 "Se activa al grabar o transmitir."
@@ -7052,6 +7065,47 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             ondaAudio?.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
+            if (!esPantallaCelular()) {
+                // Tablet acostada: en la pantalla nueva sobraba un cuarto de alto abajo. Ahí se
+                // quedan **siempre a la vista** el monitor de audio (al pie de las fuentes) y el
+                // estado del equipo (al pie del programa): en horizontal vivían escondidos tras la
+                // pestaña «Audio» y no se veían ni el nivel ni la carga (Jorge, 13/12/2026).
+                // Los ajustes de imagen también se quedan a la vista, en una fila debajo del visor.
+                ajustesEnUnaFila()
+                (b.cajaVideo.parent as? ViewGroup)?.removeView(b.cajaVideo)
+                b.cajaVideo.visibility = View.VISIBLE
+                b.panelPrograma.addView(
+                    b.cajaVideo,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 6.dp }
+                )
+                estado?.let { tarjeta ->
+                    (tarjeta.parent as? ViewGroup)?.removeView(tarjeta)
+                    tarjeta.visibility = View.VISIBLE
+                    b.panelPrograma.addView(
+                        tarjeta,
+                        LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = 8.dp }
+                    )
+                    actualizarEstadoEquipo()
+                }
+                (caja.parent as? ViewGroup)?.removeView(caja)
+                caja.visibility = View.VISIBLE
+                b.panelFuentes.addView(
+                    caja,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        150.dp
+                    ).apply { topMargin = 8.dp }
+                )
+                actualizarEntradaAudio()
+                return
+            }
+            estado?.visibility = View.GONE
             montarZonaControles()
             asegurarZonaControles().addView(
                 caja,
@@ -9227,7 +9281,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             LinearLayout.LayoutParams(
                 anchoMonitores,
                 0,
-                if (modoGaming) 1.25f else 1.9f
+                // Gaming: los dos monitores ya no se llevan casi todo el alto. En la pantalla nueva
+                // (Lenovo Yoga Tab, 16:10) sobraba sitio y aun así la franja de fuentes se cortaba:
+                // se le da más alto a las tarjetas para que se vean cámaras, overlays y medios.
+                if (modoGaming) 1.05f else 1.9f
             ).apply {
                 if (modoGaming) gravity = Gravity.CENTER_HORIZONTAL
             }
@@ -9335,7 +9392,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
-                if (modoGaming) 1.15f else 0.8f
+                if (modoGaming) 1.5f else 0.8f
             )
         )
 
@@ -9477,8 +9534,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 marginEnd = 6.dp
             }
         )
-        // Agregar a la escena sin bajar por el panel: texto, overlay (imagen/logo) y medios.
+        // Agregar a la escena sin bajar por el panel: **cámara nueva**, texto, overlay (imagen/logo)
+        // y medios. «＋ Cámara» abre el mismo cuadro del QR que el Modo Studio: en Gaming no había
+        // forma de emparejar un celular sin salir del modo (Jorge, 13/12/2026).
         val extras = listOf(
+            "＋ Cámara" to { showPairing() },
             "＋ Texto" to { dialogoTexto() },
             "＋ Overlay" to { pickImage.launch(arrayOf("image/*")) },
             "＋ Medio" to { pickMedia.launch(arrayOf("image/*", "video/*")) }
@@ -10787,6 +10847,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             (viejo.vista.parent as? ViewGroup)?.removeView(viejo.vista)
             (viejo.vistaHerramientas.parent as? ViewGroup)?.removeView(viejo.vistaHerramientas)
         }
+        // La franja ancha de herramientas del 16:9 también se retira al cambiar de formato, si no
+        // se quedaría vacía ocupando alto de la columna del programa.
+        bandaTcg?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        bandaTcg = null
         // El bloque fijo de acciones de la partida se rehace según el formato.
         contenedorAccionesTcg?.let { caja ->
             (caja.parent as? ViewGroup)?.removeView(caja)
@@ -10852,7 +10916,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }, { mazoId -> com.jfrmedia.switcher.studio.tcg.Mazos.iconos(this, mazoId) },
             // En el celular las tarjetas van siempre una debajo de otra: la columna de pestañas es
             // angosta y lado a lado no caben (Jorge, 27/11/2026).
-            enColumna = tcgVertical || esPantallaCelular()
+            enColumna = tcgVertical || esPantallaCelular(),
+            // En la tablet acostada la franja de herramientas va a todo lo ancho, debajo de las
+            // tarjetas de jugador (antes quedaba vacía).
+            bandaAncha = !tcgVertical && !esPantallaCelular()
         )
         panel.refrescar(estadoTcg)
         panelTcg = panel
@@ -10945,6 +11012,35 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             // Al volver a 16:9 los botones regresan al deslizable de la parrilla.
             runCatching { buildSourcesGrid() }
             ocultarSeccionesTcg()
+            // Y las herramientas (reloj, espectadores y comentarios) pasan a una **franja a todo lo
+            // ancho** debajo de las tarjetas de jugador. Antes iban en una columna de 208 dp al lado
+            // del monitor y esta zona de abajo quedaba vacía (Jorge, 13/12/2026).
+            val banda = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            bandaTcg = banda
+            // Limpieza: al panel del programa le sobraban marcos vacíos de otros modos (un recuadro
+            // angosto a la derecha). Aquí solo van la cabecera, el monitor y las dos tarjetas.
+            runCatching {
+                for (i in b.panelPrograma.childCount - 1 downTo 0) {
+                    val hijo = b.panelPrograma.getChildAt(i)
+                    val esMonitor = hijo === b.canvasHost || (hijo as? android.view.ViewGroup)
+                        ?.let { caja -> (0 until caja.childCount).any { caja.getChildAt(it) === b.canvasHost } } == true
+                    if (hijo !== b.cabeceraPrograma && hijo !== b.slotControles && !esMonitor) {
+                        b.panelPrograma.removeViewAt(i)
+                    }
+                }
+            }
+            banda.addView(
+                panel.vistaHerramientas,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            )
+            b.panelPrograma.addView(
+                banda,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 170.dp
+                )
+            )
         }
         // Espectadores y comentarios del stream en el panel de la derecha.
         iniciarConsultasFacebook()
@@ -11978,10 +12074,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 )
             } else {
                 b.panelFuentes.layoutParams = LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.195f
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.26f
                 )
                 b.panelPrograma.layoutParams = LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.81f
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.74f
                 )
             }
             // En vertical la barra de arriba se reparte en dos filas (si no, el botón de grabar se sale).
@@ -12072,9 +12168,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             return
         }
         val anchoTotal = b.panelPrograma.width - 8.dp
+        // Si las herramientas ya viven en la franja de abajo, no ocupan ancho: el monitor usa todo.
+        val enBanda = bandaTcg?.parent === b.panelPrograma
+        val altoBanda = if (enBanda) 210.dp else 0
         val altoTotal = b.panelPrograma.height - b.cabeceraPrograma.height -
-            b.slotControles.height - 8.dp
-        val anchoHerramientas = 208.dp
+            b.slotControles.height - altoBanda - 8.dp
+        val anchoHerramientas = if (enBanda) 0 else 208.dp
         var anchoC = anchoTotal - anchoHerramientas
         var altoC = anchoC * 9 / 16
         if (altoC > altoTotal) {
@@ -12106,8 +12205,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         if (b.canvasHost.parent === padre) padre.removeView(b.canvasHost)
         val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fila.addView(b.canvasHost, LinearLayout.LayoutParams(anchoC, altoC))
-        panelTcg?.let { p ->
-            fila.addView(p.vistaHerramientas, LinearLayout.LayoutParams(anchoHerramientas, altoC))
+        if (!enBanda) {
+            panelTcg?.let { p ->
+                fila.addView(p.vistaHerramientas, LinearLayout.LayoutParams(anchoHerramientas, altoC))
+            }
         }
         padre.addView(
             fila,
