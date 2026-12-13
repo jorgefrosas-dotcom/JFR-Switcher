@@ -4351,6 +4351,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         altoCompleto: Boolean = true,
         /** true = tamaño justo del contenido (listas cortas como «mover cámara»). */
         alContenido: Boolean = false,
+        /** Ancho fijo en dp (0 = el que salga). Sirve para cuadros compactos como «Capa». */
+        anchoDp: Int = 0,
     ) {
         runCatching {
             val ventana = dialogo.window ?: return
@@ -4367,7 +4369,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             attrs.x = 40.dp + barras.left
             // El centro del área libre no es el centro de la pantalla: se corre la mitad.
             attrs.y = (barras.top - barras.bottom) / 2
-            if (alContenido) {
+            if (anchoDp > 0) {
+                // Cuadro compacto con ancho fijo: se queda a la izquierda para no tapar el monitor.
+                attrs.width = anchoDp.dp
+                attrs.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            } else if (alContenido) {
                 // Cuadros chicos (una lista de cuatro renglones): el tamaño de su texto, no media
                 // pantalla. Con 88 % de ancho la ventana de «mover cámara» parecía un formulario.
                 attrs.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -9980,9 +9986,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         toast("${escena.nombre} al aire")
     }
 
+    /** Nombres de los modos de fusión, en el mismo orden que el compositor. */
+    private val modosFusion = listOf(
+        "Normal", "Multiplicar", "Oscurecer", "Sumar", "Pantalla", "Diferencia"
+    )
+
     /**
      * Cuadro de **capa** para el texto o la imagen seleccionada: traer al frente, mandar atrás,
-     * opacidad y modo de fusión. Las cámaras no lo usan (siempre van normales) (Jorge, 13/12/2026).
+     * opacidad y modo de fusión. Compacto y pegado a la izquierda para poder ver el monitor de
+     * programa mientras se ajusta (Jorge, 13/12/2026).
      */
     private fun dialogoCapa() {
         val escena = b.canvas.scene
@@ -9993,21 +10005,21 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         val columna = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18.dp, 6.dp, 18.dp, 4.dp)
+            setPadding(16.dp, 4.dp, 16.dp, 2.dp)
         }
 
         fun rotuloCapa(t: String) = TextView(this).apply {
             text = t
-            textSize = 10f
+            textSize = 9.5f
             letterSpacing = 0.1f
             setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
-            setPadding(0, 10.dp, 0, 4.dp)
+            setPadding(0, 10.dp, 0, 3.dp)
         }
 
         fun botonCapa(t: String, accion: () -> Unit) = TextView(this).apply {
             text = t
-            textSize = 15f
-            minHeight = 48.dp
+            textSize = 13.5f
+            minHeight = 40.dp
             gravity = Gravity.CENTER
             setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
             setBackgroundResource(R.drawable.bg_chip)
@@ -10025,7 +10037,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 b.canvas.requestRender()
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = 6.dp
+                marginEnd = 5.dp
             }
         )
         filaOrden.addView(
@@ -10043,8 +10055,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // 2) Opacidad.
         columna.addView(rotuloCapa("OPACIDAD"))
         val valor = TextView(this).apply {
-            text = ((item.opacity * 100).toInt()).toString() + " %"
-            textSize = 12f
+            text = (item.opacity * 100).toInt().toString() + " %"
+            textSize = 11f
             setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
         }
         val sb = android.widget.SeekBar(this).apply {
@@ -10065,27 +10077,31 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         columna.addView(sb)
         columna.addView(valor)
 
-        // 3) Modo de fusión.
+        // 3) Modo de fusión, en una lista desplegable para que el cuadro quede chico.
         columna.addView(rotuloCapa("MODO DE FUSIÓN"))
-        val nombres = listOf("Normal", "Multiplicar", "Sumar", "Pantalla")
-        val grupo = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        nombres.forEachIndexed { indice, nombre ->
-            grupo.addView(
-                RadioButton(this).apply {
-                    id = 1000 + indice
-                    text = nombre
-                    textSize = 14f
-                    minHeight = 44.dp
-                    isChecked = item.fusion == indice
-                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
-                }
+        val spinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@StudioActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                modosFusion
             )
+            setSelection(item.fusion.coerceIn(0, modosFusion.size - 1))
         }
-        grupo.setOnCheckedChangeListener { _, id ->
-            item.fusion = id - 1000
-            b.canvas.requestRender()
+        spinner.onItemSelectedListener = object :
+            android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: android.widget.AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long,
+            ) {
+                item.fusion = position
+                b.canvas.requestRender()
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
-        columna.addView(grupo)
+        columna.addView(spinner)
 
         cuadroALaIzquierda(
             AlertDialog.Builder(this)
@@ -10093,7 +10109,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 .setView(columna)
                 .setPositiveButton("Listo", null)
                 .show(),
-            alContenido = false
+            alContenido = true,
+            anchoDp = 320
         )
     }
 
