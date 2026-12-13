@@ -3597,11 +3597,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     listOf(listOf(0, 1), listOf(2, 3))
                 }
             } else if (tcgVertical) {
-                // 9:16: con la tablet **de pie** la columna es angosta, así que van 2×2 (con las
-                // cuatro en fila cada tarjeta quedaba de 180 px). Si el equipo está acostado la
-                // columna es ancha y sí caben las cuatro en una fila.
+                // 9:16 de pie: Jugador 1 y 2 lado a lado (como estaban) y **Mesa y Ambiente cada
+                // una en su propia fila**, a todo el ancho de la columna: así se ven bastante más
+                // grandes en su preview (Jorge, 13/12/2026). Si el equipo quedara acostado sí caben
+                // las cuatro en una fila.
                 if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
-                    listOf(listOf(0, 1), listOf(2, 3))
+                    listOf(listOf(0, 1), listOf(2), listOf(3))
                 } else {
                     listOf(listOf(0, 1, 2, 3))
                 }
@@ -4143,12 +4144,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private fun botonAccionTcg(rotulo: String, accion: () -> Unit): View =
         TextView(this).apply {
             text = rotulo
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(0xFFECEEF2.toInt())
             gravity = Gravity.CENTER
             isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(4.dp, 7.dp, 4.dp, 7.dp)
+            // Más alto que antes: con 7 dp de relleno el botón quedaba delgado y Jorge podía
+            // pulsar el de al lado con el dedo (13/12/2026).
+            minHeight = 50.dp
+            setPadding(6.dp, 12.dp, 6.dp, 12.dp)
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xFF23262E.toInt())
                 cornerRadius = 10f * resources.displayMetrics.density
