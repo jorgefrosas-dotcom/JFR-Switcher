@@ -745,6 +745,17 @@ class PanelTcg(
             )
         }
         fila.addView(fichas)
+
+        // En la tablet acostada las tarjetas son altas (van al mismo ancho que el monitor y se
+        // llevan el alto que sobra): las filas se reparten ese alto en partes iguales, así los
+        // botones quedan cómodos y la tarjeta no se ve a medio llenar (Jorge, 13/12/2026).
+        if (!enColumna) {
+            for (i in 0 until fila.childCount) {
+                fila.getChildAt(i).layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------------ ayudas
@@ -768,7 +779,11 @@ class PanelTcg(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, tam)
         setTextColor(texto)
         background = caja(contexto, fondo, 0xFF343A46.toInt(), 13f)
-        setPadding(dp(contexto, 8f), dp(contexto, 4f), dp(contexto, 8f), dp(contexto, 4f))
+        // En la tablet acostada las tarjetas son más altas: los botones suben de 4 a 8 dp de
+        // relleno vertical y llevan alto mínimo, para pulsarlos cómodo con el dedo (Jorge, 13/12/2026).
+        val rellenoV = if (enColumna) 4f else 8f
+        setPadding(dp(contexto, 8f), dp(contexto, rellenoV), dp(contexto, 8f), dp(contexto, rellenoV))
+        if (!enColumna) minHeight = dp(contexto, 34f)
         setOnClickListener { accion() }
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,

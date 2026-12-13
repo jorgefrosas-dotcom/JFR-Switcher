@@ -12379,8 +12379,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             return
         }
         val anchoTotal = b.panelPrograma.width - 8.dp
-        val altoTotal = b.panelPrograma.height - b.cabeceraPrograma.height -
-            b.slotControles.height - 8.dp
+        // Alto reservado a las tarjetas de jugador. Antes se medía el alto real de la caja; ahora
+        // las tarjetas se llevan el alto que sobre y se reserva un poco más que antes para que sus
+        // botones queden cómodos (Jorge, 13/12/2026).
+        val altoTarjetas = 250.dp
+        val altoTotal = b.panelPrograma.height - b.cabeceraPrograma.height - altoTarjetas - 8.dp
         // Columna de herramientas (reloj, espectadores y comentarios) al lado del monitor.
         val anchoHerramientas = 208.dp
         var anchoC = anchoTotal - anchoHerramientas
@@ -12397,32 +12400,45 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             return
         }
         val padre = b.panelPrograma
-        // Desarmar la fila anterior (si la hay) para poder reacomodar con las medidas nuevas.
-        var indice = -1
-        val contenedorActual = b.canvasHost.parent
-        if (contenedorActual is LinearLayout && contenedorActual !== padre) {
-            indice = padre.indexOfChild(contenedorActual)
-            panelTcg?.let { p ->
-                if (p.vistaHerramientas.parent === contenedorActual) {
-                    contenedorActual.removeView(p.vistaHerramientas)
-                }
-            }
-            contenedorActual.removeView(b.canvasHost)
-            padre.removeView(contenedorActual)
+        // Se deja el panel SOLO con la cabecera y se vuelve a armar todo. Antes se Guardaba el
+        // índice del contenedor anterior para insertar la fila en su lugar, y al cambiar la
+        // estructura ese índice quedaba fuera de rango: el panel se quedaba sin monitor (Jorge,
+        // 13/12/2026).
+        (b.canvasHost.parent as? ViewGroup)?.let { actual ->
+            if (actual !== padre) actual.removeView(b.canvasHost)
         }
-        if (indice < 0) indice = padre.indexOfChild(b.canvasHost)
-        if (b.canvasHost.parent === padre) padre.removeView(b.canvasHost)
+        (b.slotControles.parent as? ViewGroup)?.removeView(b.slotControles)
+        panelTcg?.let { p -> (p.vistaHerramientas.parent as? ViewGroup)?.removeView(p.vistaHerramientas) }
+        runCatching {
+            for (i in padre.childCount - 1 downTo 0) {
+                if (padre.getChildAt(i) !== b.cabeceraPrograma) padre.removeViewAt(i)
+            }
+        }
+        // Columna izquierda: **monitor arriba y las dos tarjetas de jugador debajo, del mismo ancho**.
+        val colIzq = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        colIzq.addView(b.canvasHost, LinearLayout.LayoutParams(anchoC, altoC))
+        colIzq.addView(
+            b.slotControles,
+            LinearLayout.LayoutParams(anchoC, 0, 1f).apply { topMargin = 6.dp }
+        )
         val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fila.addView(b.canvasHost, LinearLayout.LayoutParams(anchoC, altoC))
+        fila.addView(
+            colIzq,
+            LinearLayout.LayoutParams(anchoC, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
         panelTcg?.let { p ->
-            fila.addView(p.vistaHerramientas, LinearLayout.LayoutParams(anchoHerramientas, altoC))
+            // El bloque de comentarios se lleva **todo el alto** de la pantalla.
+            fila.addView(
+                p.vistaHerramientas,
+                LinearLayout.LayoutParams(anchoHerramientas, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
         }
         padre.addView(
             fila,
-            indice.coerceAtLeast(0),
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0,
+                1f
             )
         )
     }
