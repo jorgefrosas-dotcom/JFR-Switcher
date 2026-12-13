@@ -12455,8 +12455,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // de jugador se estiraban de más y los demás cuadros quedaban apretados.
         val anchoPanel = panel.width - panel.paddingStart - panel.paddingEnd
         val cabecera = if (b.cabeceraPrograma.visibility == View.VISIBLE) b.cabeceraPrograma.height else 0
+        // Alto que se reserva a las tarjetas de jugador. Se usa el alto medido, pero **solo si es
+        // creíble**: al venir del 16:9 (donde las tarjetas ocupaban media pantalla) la medida
+        // llegaba vieja y enorme, y el monitor se encogía a un cuarto (Jorge, 13/12/2026).
+        val altoTarjetas = b.slotControles.height
+            .takeIf { it in 1 until (panel.height / 2) } ?: 220.dp
         val altoTotal = panel.height - panel.paddingTop - panel.paddingBottom -
-            cabecera - b.slotControles.height - 6.dp
+            cabecera - altoTarjetas - 6.dp
         var altoC = altoTotal
         var anchoC = (altoC * 9f / 16f).toInt()
         if (anchoC > anchoPanel) {
@@ -12485,30 +12490,38 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             }
             return
         }
-        // Desarmar la fila anterior, si la hay (al girar o al pasar de un formato al otro).
-        var indice = -1
-        val contenedorActual = b.canvasHost.parent
-        if (contenedorActual is LinearLayout && contenedorActual !== panel) {
-            indice = panel.indexOfChild(contenedorActual)
-            panelTcg?.let { p ->
-                if (p.vistaHerramientas.parent === contenedorActual) {
-                    contenedorActual.removeView(p.vistaHerramientas)
-                }
+        // Rearmar limpio: el panel se queda con la cabecera y las tarjetas, y el monitor va en una
+        // fila centrada arriba de ellas. Antes se insertaba con un índice guardado y al venir del
+        // 16:9 (donde el monitor y las tarjetas viven en una columna) el índice quedaba fuera de
+        // rango y el 9:16 se veía mal (Jorge, 13/12/2026).
+        (b.canvasHost.parent as? ViewGroup)?.let { if (it !== panel) it.removeView(b.canvasHost) }
+        (b.slotControles.parent as? ViewGroup)?.let { if (it !== panel) it.removeView(b.slotControles) }
+        runCatching {
+            for (i in panel.childCount - 1 downTo 0) {
+                val hijo = panel.getChildAt(i)
+                if (hijo !== b.cabeceraPrograma && hijo !== b.slotControles) panel.removeViewAt(i)
             }
-            contenedorActual.removeView(b.canvasHost)
-            panel.removeView(contenedorActual)
         }
-        if (indice < 0) indice = panel.indexOfChild(b.canvasHost)
-        if (b.canvasHost.parent === panel) panel.removeView(b.canvasHost)
+        if (b.slotControles.parent !== panel) {
+            panel.addView(
+                b.slotControles,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
         val fila = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
         fila.addView(b.canvasHost, LinearLayout.LayoutParams(anchoC, altoC))
         b.canvasHost.aspect = 9f / 16f
+        // La fila va justo **antes de las tarjetas**, para que queden al pie del monitor.
+        val indiceTarjetas = panel.indexOfChild(b.slotControles).coerceAtLeast(0)
         panel.addView(
             fila,
-            indice.coerceAtLeast(0),
+            indiceTarjetas,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
