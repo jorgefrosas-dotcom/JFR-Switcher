@@ -1035,6 +1035,31 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         enPrimerPlano = true
         // El vúmetro empieza a moverse en cuanto la app está a la vista.
         ajustarAudioVivo()
+        pantallaCompleta()
+    }
+
+    override fun onWindowFocusChanged(tieneFoco: Boolean) {
+        super.onWindowFocusChanged(tieneFoco)
+        // Al cerrar un cuadro el sistema devuelve las barras: se vuelven a esconder.
+        if (tieneFoco) pantallaCompleta()
+    }
+
+    /**
+     * Pantalla completa de verdad.
+     *
+     * En las tablets nuevas (Lenovo Yoga Tab TB710FU, Android 16) la barra de tareas del sistema
+     * mide 295 px y **no se reporta como margen** (el margen que llega es solo el de los botones,
+     * 150 px): tapaba el pie de los cuadros y la franja de overlays y audio del Modo Gaming.
+     * Al esconder las barras del sistema también se va la barra de tareas; con un deslizamiento
+     * desde el borde vuelven a aparecer un momento (13/12/2026).
+     */
+    private fun pantallaCompleta() {
+        runCatching {
+            val control = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            control.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            control.hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onPause() {
@@ -1069,11 +1094,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
+            // Se guardan: los cuadros son ventanas aparte y necesitan el mismo margen.
+            barrasSistema = bars
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
         ViewCompat.requestApplyInsets(b.root)
     }
+
+    /** Barras del sistema de la pantalla (estado arriba, navegación o barra de tareas abajo). */
+    private var barrasSistema: androidx.core.graphics.Insets = androidx.core.graphics.Insets.NONE
 
     @Deprecated("Compatibilidad con versiones anteriores")
     override fun onBackPressed() {
@@ -4175,17 +4205,27 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         runCatching {
             val ventana = dialogo.window ?: return
             val attrs = ventana.attributes
+            // Los cuadros son ventanas aparte y NO llevan el margen de las barras que la pantalla
+            // principal sí tiene: en las tablets nuevas (barra de tareas de casi 300 px) el pie del
+            // cuadro quedaba debajo de la barra de tareas y no se podía tocar «Cerrar» ni cambiar
+            // el modo de trabajo. Se calcula sobre el área que dejan libre las barras
+            // (Lenovo Yoga Tab TB710FU, 13/12/2026).
+            val barras = barrasSistema
+            val ancho = resources.displayMetrics.widthPixels - barras.left - barras.right
+            val alto = resources.displayMetrics.heightPixels - barras.top - barras.bottom
             attrs.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            attrs.x = 40.dp
+            attrs.x = 40.dp + barras.left
+            // El centro del área libre no es el centro de la pantalla: se corre la mitad.
+            attrs.y = (barras.top - barras.bottom) / 2
             if (altoCompleto) {
                 // El cuadro de Facebook creció (token, Páginas, YouTube): con el alto por defecto
                 // los botones de abajo quedaban fuera de la vista.
-                attrs.height = (resources.displayMetrics.heightPixels * 0.92f).toInt()
-                attrs.width = (resources.displayMetrics.widthPixels * 0.88f).toInt()
+                attrs.height = (alto * 0.94f).toInt()
+                attrs.width = (ancho * 0.88f).toInt()
             } else {
                 // Los cuadros chicos (destino, descripción) usan solo lo que necesitan.
                 attrs.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                attrs.width = (resources.displayMetrics.widthPixels * 0.55f).toInt()
+                attrs.width = (ancho * 0.55f).toInt()
             }
             ventana.attributes = attrs
         }
