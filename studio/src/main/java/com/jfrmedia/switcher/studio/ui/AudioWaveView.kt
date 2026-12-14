@@ -33,6 +33,9 @@ class AudioWaveView @JvmOverloads constructor(
     /** true = ritmo lento (sin sesión): dibuja la onda a 4-16 fps en vez de 40. */
     var lento: Boolean = false
 
+    /** true = congelado (sin sesión y sin mirar el audio): refresca cada 2 s y casi no gasta. */
+    var congelado: Boolean = false
+
     /** 240 muestras. A 40 fps son 6 s de historia; en silencio se llena más despacio. */
     private val historia = FloatArray(240)
     private var indice = 0
@@ -83,7 +86,14 @@ class AudioWaveView @JvmOverloads constructor(
             // 40 fps mientras hay señal (o el CLIP está encendido); 10 fps en silencio.
             // En silencio la onda es una línea plana: mismo dibujo, un cuarto del trabajo.
             val moviendo = cambio >= 0.01f || ahora < clipHastaMs
-            postDelayed(this, if (moviendo) (if (lento) 150L else 25L) else (if (lento) 600L else 100L))
+            postDelayed(
+                this,
+                when {
+                    congelado -> 2000L
+                    lento -> if (moviendo) 150L else 600L
+                    else -> if (moviendo) 25L else 100L
+                }
+            )
         }
     }
 

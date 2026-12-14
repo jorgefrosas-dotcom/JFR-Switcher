@@ -537,6 +537,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 am.getMemoryInfo(info)
                 if (info.totalMem > 0) (info.totalMem - info.availMem) * 100 / info.totalMem else 0L
             }.getOrDefault(0L)
+            // RAM de **esta app** (no la del sistema): así se ve de un golpe que el switcher no es
+            // el que llena la tablet (Jorge, 13/12/2026).
+            val ramAppMb = runCatching {
+                val infoApp = android.os.Debug.MemoryInfo()
+                android.os.Debug.getMemoryInfo(infoApp)
+                infoApp.totalPss / 1024
+            }.getOrDefault(0)
 
             val bytes = android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid())
             var mbps = 0.0
@@ -578,12 +585,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     cpu, ramPct, mbps, tempTexto, fpsTexto
                 )
                 cpuTablet >= 0 -> String.format(
-                    Locale.US, "CPU %d%% · TAB %d%% · RAM %d%% · %.1f Mbps · %s · %s",
-                    cpu, cpuTablet, ramPct, mbps, tempTexto, fpsTexto
+                    Locale.US, "CPU %d%% · TAB %d%% · RAM %d%% (app %dM) · %.1f Mbps · %s · %s",
+                    cpu, cpuTablet, ramPct, ramAppMb, mbps, tempTexto, fpsTexto
                 )
                 else -> String.format(
-                    Locale.US, "CPU %d%% · RAM %d%% · %.1f Mbps · %s · %s",
-                    cpu, ramPct, mbps, tempTexto, fpsTexto
+                    Locale.US, "CPU %d%% · RAM %d%% (app %dM) · %.1f Mbps · %s · %s",
+                    cpu, ramPct, ramAppMb, mbps, tempTexto, fpsTexto
                 )
             }
             // En 9:16 el detalle vive en la tira de arriba (la cabecera del monitor es angosta).
@@ -3346,9 +3353,24 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private fun actualizarRitmoMedidores() {
         val activo = sesionEnCurso()
-        runCatching { b.audioMeter.intervaloMs = if (activo) 55L else 400L }
-        runCatching { ondaAudio?.lento = !activo }
+        val mirando = medidoresAVista
+        // Tres ritmos: grabando (vivo), mirando el cuadro de audio (medio) y en reposo (congelado,
+        // se refresca cada 2 s: no se nota y casi no gasta).
+        runCatching {
+            b.audioMeter.intervaloMs = when {
+                activo -> 55L
+                mirando -> 120L
+                else -> 2000L
+            }
+        }
+        runCatching {
+            ondaAudio?.lento = !activo && !mirando
+            ondaAudio?.congelado = !activo && !mirando
+        }
     }
+
+    /** true mientras el cuadro de Audio está abierto (los medidores se mueven). */
+    private var medidoresAVista = false
 
     private fun iniciarProteccionSesion() {
         // Se congela la orientación: el diseño no cambia a media grabación ni a media transmisión.
@@ -6645,10 +6667,18 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         secSal.addView(bloqueEq(monitorAudio.eq) { guardarTodo() })
 
         val scroll = ScrollView(this).apply { addView(contenedor) }
+        // Mientras el cuadro de audio está abierto, los medidores se mueven a ritmo normal; en
+        // reposo quedan casi congelados para no gastar CPU (Jorge, 13/12/2026).
+        medidoresAVista = true
+        actualizarRitmoMedidores()
         AlertDialog.Builder(this)
             .setTitle("Audio")
             .setView(scroll)
             .setNegativeButton("Cerrar") { _, _ -> guardarTodo() }
+            .setOnDismissListener {
+                medidoresAVista = false
+                actualizarRitmoMedidores()
+            }
             .show()
     }
 
@@ -7270,26 +7300,22 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = 6.dp }
                 )
+                // El chip con la info del sistema ya no va: esa información está en la barra de
+                // arriba y aquí robaba alto. El lado izquierdo queda para cámaras, overlays y
+                // medios, que con el tiempo se va a llenar de recursos (Jorge, 13/12/2026).
                 estado?.let { tarjeta ->
                     (tarjeta.parent as? ViewGroup)?.removeView(tarjeta)
-                    tarjeta.visibility = View.VISIBLE
-                    b.panelPrograma.addView(
-                        tarjeta,
-                        LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = 8.dp }
-                    )
-                    actualizarEstadoEquipo()
+                    tarjeta.visibility = View.GONE
                 }
+                // El monitor de audio pasa a la derecha, debajo de los botones de control de imagen.
                 (caja.parent as? ViewGroup)?.removeView(caja)
                 caja.visibility = View.VISIBLE
-                b.panelFuentes.addView(
+                b.panelPrograma.addView(
                     caja,
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         150.dp
-                    ).apply { topMargin = 8.dp }
+                    ).apply { topMargin = 6.dp }
                 )
                 actualizarEntradaAudio()
                 return
