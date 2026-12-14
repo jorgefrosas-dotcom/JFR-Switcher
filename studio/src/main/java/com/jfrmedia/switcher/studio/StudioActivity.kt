@@ -1097,6 +1097,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // Con la app fuera de la vista no se deja el micrófono abierto: no hace falta y gasta pila.
         enPrimerPlano = false
         ajustarAudioVivo()
+        // Si cierran la app de golpe (o se cae), las escenas del Modo Gaming ya quedan guardadas.
+        runCatching { guardarSesionGaming() }
         super.onPause()
     }
 
@@ -8430,6 +8432,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     }
 
     override fun onSceneChanged() {
+        // Gaming: mover, estirar o cambiar algo de la escena también se guarda solo.
+        if (modoGaming) programarGuardadoSesion()
         // En Modo TCG la escena es fija: si una cámara se coloca sola, se le devuelve su sitio.
         if (!modoTcg || aplicandoRectTcg) return
         aplicarRectangulosTcg()
@@ -9873,9 +9877,67 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Rejilla donde se dibujan las tarjetas de escena. */
     private var contenedorEscenas: LinearLayout? = null
 
+    // ------------------------------------------------- sesión de escenas (guardado automático)
+
+    /** Archivo donde vive la lista de escenas por si la app se cierra sin guardar plantilla. */
+    private val archivoSesionGaming: File
+        get() = File(filesDir, "sesion-gaming.json")
+
+    private val guardarSesionGamingRunnable = Runnable { runCatching { guardarSesionGaming() } }
+
+    /** Pide guardar la sesión con un respiro: mover cosas en el lienzo dispara muchos cambios. */
+    private fun programarGuardadoSesion() {
+        if (!modoGaming) return
+        uiHandler.removeCallbacks(guardarSesionGamingRunnable)
+        uiHandler.postDelayed(guardarSesionGamingRunnable, 900)
+    }
+
+    /**
+     * Guarda **todas las escenas en curso** (y cuál está al aire) para recuperarlas si la app se
+     * cierra de golpe o sin querer. No es una plantilla: no aparece en la lista de plantillas
+     * (Jorge, 13/12/2026).
+     */
+    private fun guardarSesionGaming() {
+        if (!modoGaming) return
+        if (escenasGaming.isEmpty()) return
+        runCatching {
+            guardarEscenaActual()
+            val escenas = ArrayList<EscenaPlantilla>()
+            escenasGaming.forEach { e -> escenas.add(escenaAPlantilla(e.escena, e.nombre)) }
+            val sesion = Plantilla(
+                nombre = "sesion-gaming",
+                vertical = false,
+                camaras = emptyList(),
+                imagenes = emptyList(),
+                textos = emptyList(),
+                escenas = escenas
+            )
+            archivoSesionGaming.writeText(sesion.aJson(), Charsets.UTF_8)
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putInt(CLAVE_AL_AIRE_GAMING, alAireGaming).apply()
+        }
+    }
+
+    /** Devuelve true si había una sesión guardada y la dejó puesta en el lienzo. */
+    private fun restaurarSesionGaming(): Boolean {
+        val archivo = archivoSesionGaming
+        if (!archivo.exists()) return false
+        val sesion = Plantilla.desdeJson(archivo.readText(Charsets.UTF_8)) ?: return false
+        if (sesion.escenas.isEmpty()) return false
+        escenasGaming.clear()
+        sesion.escenas.forEach { e -> escenasGaming.add(EscenaGaming(e.nombre, escenaDePlantilla(e))) }
+        alAireGaming = getSharedPreferences(PREFS, MODE_PRIVATE)
+            .getInt(CLAVE_AL_AIRE_GAMING, 0)
+            .coerceIn(0, escenasGaming.size - 1)
+        b.canvas.scene = escenasGaming[alAireGaming].escena
+        reengancharEscena()
+        return true
+    }
+
     /** Arranca la lista de escenas: la primera es lo que ya hubiera en el lienzo. */
     private fun prepararEscenasGaming() {
-        if (escenasGaming.isEmpty()) {
+        // Si hay una sesión guardada (se cerró la app sin querer), se recupera tal cual.
+        if (escenasGaming.isEmpty() && !restaurarSesionGaming()) {
             escenasGaming.add(EscenaGaming("Escena 1", b.canvas.scene))
             alAireGaming = 0
         }
@@ -9922,6 +9984,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         fila?.addView(tarjetaAgregarEscena(), celdaParams())
         // Hueco de relleno para que la tarjeta «+» mida lo mismo que las demás.
         fila?.addView(Space(this), celdaParams())
+        // Cualquier cambio en la lista se guarda solo (por si la app se cierra de golpe).
+        programarGuardadoSesion()
     }
 
     /** Tarjeta de una escena: nombre, cuántas fuentes tiene y marca de «al aire». */
@@ -13684,6 +13748,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         /** Formato del Modo Pokémon: false = 16:9, true = 9:16 vertical (TikTok). */
         private const val CLAVE_TCG_VERTICAL = "tcg_vertical"
         private const val CLAVE_TCG_ESTADO = "tcg_estado"
+
+        /** Qué escena del Modo Gaming estaba al aire (para recuperar la sesión al abrir). */
+        private const val CLAVE_AL_AIRE_GAMING = "gaming_al_aire"
 
         /** Valor de [vistaTcg] para la composición de mesa (mesa + PiPs de jugadores + banner). */
         private const val VISTA_MESA = -1
