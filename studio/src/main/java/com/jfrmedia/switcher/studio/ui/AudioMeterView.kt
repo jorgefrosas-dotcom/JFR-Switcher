@@ -19,6 +19,12 @@ class AudioMeterView @JvmOverloads constructor(
 
     var levelProvider: (() -> Float)? = null
 
+    /**
+     * Cada cuántos ms se refresca. Con sesión en curso va rápido (55 ms); en reposo se baja para no
+     * gastar batería dibujando un medidor que nadie mira (Jorge, 13/12/2026: 18 % de CPU en reposo).
+     */
+    var intervaloMs: Long = 55L
+
     private var level = 0f
     private val bars = 16
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -27,7 +33,7 @@ class AudioMeterView @JvmOverloads constructor(
             val target = (levelProvider?.invoke() ?: 0f).coerceIn(0f, 1f)
             level = if (target > level) target else level * 0.82f
             invalidate()
-            postDelayed(this, 55)
+            postDelayed(this, intervaloMs)
         }
     }
 

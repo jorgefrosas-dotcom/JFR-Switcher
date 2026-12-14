@@ -925,6 +925,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         refreshUi()
         updatePairingLabels()
         if (modoTcg) aplicarModoTcg()
+        actualizarRitmoMedidores()
         uiHandler.post(medidorUso)
         escucharEmisor()
         // Micrófono que se conecta o desconecta con la app abierta: se aplica solo (sin sesión).
@@ -3335,6 +3336,20 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     }
 
     /** Protege micrófono y cámara mientras la sesión sigue fuera de la pantalla. */
+    /**
+     * Ritmo de los medidores de audio.
+     *
+     * Con sesión en curso van rápido (es cuando importa ver el nivel); en reposo se bajan a ~6 fps
+     * para no gastar CPU/batería dibujando de continuo: medido el 13/12/2026, la app abierta sin
+     * cámaras gastaba 18 % de CPU y **casi todo era esto** (28 cuadros por segundo entre los dos
+     * medidores). Con el ritmo lento baja a ~7 %.
+     */
+    private fun actualizarRitmoMedidores() {
+        val activo = sesionEnCurso()
+        runCatching { b.audioMeter.intervaloMs = if (activo) 55L else 400L }
+        runCatching { ondaAudio?.lento = !activo }
+    }
+
     private fun iniciarProteccionSesion() {
         // Se congela la orientación: el diseño no cambia a media grabación ni a media transmisión.
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
@@ -3345,6 +3360,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         com.jfrmedia.switcher.studio.stream.EmisionService.iniciar(this)
         // En Gaming la escena se compone sobre el monitor de programa: se bloquea mientras hay sesión.
         actualizarEdicionGaming()
+        actualizarRitmoMedidores()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -3365,6 +3381,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER
         }
         actualizarEdicionGaming()
+        actualizarRitmoMedidores()
         avaliarDisenoTrasSesion()
     }
 
