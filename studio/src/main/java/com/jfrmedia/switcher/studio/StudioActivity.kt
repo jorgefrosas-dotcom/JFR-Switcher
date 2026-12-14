@@ -10077,31 +10077,28 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         columna.addView(sb)
         columna.addView(valor)
 
-        // 3) Modo de fusión, en una lista desplegable para que el cuadro quede chico.
+        // 3) Modo de fusión, como **lista dentro de la ventana** (no desplegable): así se ve de un
+        // golpe cuál está activo y se cambia con un toque (Jorge, 13/12/2026).
         columna.addView(rotuloCapa("MODO DE FUSIÓN"))
-        val spinner = android.widget.Spinner(this).apply {
-            adapter = android.widget.ArrayAdapter(
-                this@StudioActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                modosFusion
+        val grupo = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        modosFusion.forEachIndexed { indice, nombre ->
+            grupo.addView(
+                RadioButton(this).apply {
+                    id = 2000 + indice
+                    text = nombre
+                    textSize = 13.5f
+                    minHeight = 34.dp
+                    setPadding(0, 0, 0, 0)
+                    isChecked = item.fusion == indice
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+                }
             )
-            setSelection(item.fusion.coerceIn(0, modosFusion.size - 1))
         }
-        spinner.onItemSelectedListener = object :
-            android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parent: android.widget.AdapterView<*>?,
-                view: View?,
-                position: Int,
-                id: Long,
-            ) {
-                item.fusion = position
-                b.canvas.requestRender()
-            }
-
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        grupo.setOnCheckedChangeListener { _, id ->
+            item.fusion = id - 2000
+            b.canvas.requestRender()
         }
-        columna.addView(spinner)
+        columna.addView(grupo)
 
         cuadroALaIzquierda(
             AlertDialog.Builder(this)
