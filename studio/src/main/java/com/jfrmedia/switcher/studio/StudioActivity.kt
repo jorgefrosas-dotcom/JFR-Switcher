@@ -91,6 +91,7 @@ import com.jfrmedia.switcher.studio.texto.Fuentes
 import com.jfrmedia.switcher.studio.texto.TextoGuardado
 import com.jfrmedia.switcher.studio.texto.Textos
 import com.jfrmedia.switcher.studio.plantillas.CamPlantilla
+import com.jfrmedia.switcher.studio.plantillas.EscenaPlantilla
 import com.jfrmedia.switcher.studio.plantillas.ImagenPlantilla
 import com.jfrmedia.switcher.studio.plantillas.Plantilla
 import com.jfrmedia.switcher.studio.plantillas.Plantillas
@@ -7556,9 +7557,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             audioDb = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat(CLAVE_AUDIO_DB, 0f)
         )
         val transicion = TransicionPlantilla(b.canvas.transicion.id, b.canvas.transicionMs)
+        // Modo Gaming: la plantilla se lleva **todas las escenas** con sus cámaras, overlays y
+        // textos, no solo la que está al aire (Jorge, 13/12/2026).
+        val escenasGuardadas = ArrayList<EscenaPlantilla>()
+        if (modoGaming && escenasGaming.isNotEmpty()) {
+            guardarEscenaActual()
+            escenasGaming.forEach { e -> escenasGuardadas.add(escenaAPlantilla(e.escena, e.nombre)) }
+        }
         return Plantilla(
             nombre, vertical, camaras, imagenes, ajustes, transicion, mediosGuardados,
-            textosGuardados
+            textosGuardados, escenasGuardadas
         )
     }
 
@@ -7647,6 +7655,12 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             append(" · ")
             append(plantilla.medios.size)
             append(if (plantilla.medios.size == 1) " medio" else " medios")
+            // En Gaming la plantilla trae su set de escenas: se dice cuántas para saber qué se abre.
+            if (plantilla.escenas.isNotEmpty()) {
+                append(" · ")
+                append(plantilla.escenas.size)
+                append(if (plantilla.escenas.size == 1) " escena" else " escenas")
+            }
         }
         tarjeta.addView(TextView(this).apply {
             text = resumen
@@ -7984,6 +7998,17 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             medios.add(medio)
         }
         refreshMediaTiles()
+        // Gaming: se reconstruye el set de escenas de la plantilla, cada una con lo suyo.
+        if (plantilla.escenas.isNotEmpty()) {
+            escenasGaming.clear()
+            plantilla.escenas.forEach { e ->
+                escenasGaming.add(EscenaGaming(e.nombre, escenaDePlantilla(e)))
+            }
+            alAireGaming = 0
+            b.canvas.scene = escenasGaming[0].escena
+            reengancharEscena()
+            refreshEscenasGaming()
+        }
         // Las tarjetas de los overlays se rehacen aquí: si no, la sección OVERLAYS se quedaba
         // como estaba y los overlays ocultos de la plantilla no aparecían para activarlos.
         refreshOverlayTiles()
@@ -9730,6 +9755,111 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      * Los botones de siempre en una fila debajo de los dos monitores, con «Transicionar» justo
      * en el centro (debajo de donde se juntan el preview y el programa).
      */
+    // ---------------------------------------------------------------- escenas y plantillas
+
+    /** Pasa una escena del lienzo al formato de plantilla (cámaras, overlays y textos). */
+    private fun escenaAPlantilla(escena: Scene, nombre: String): EscenaPlantilla {
+        val camaras = ArrayList<CamPlantilla>()
+        escena.items.filterIsInstance<CamItem>().forEach { item ->
+            camaras.add(
+                CamPlantilla(
+                    slot = item.slot,
+                    capa = if (item.slot == camA) "A" else "B",
+                    x = item.rect.left,
+                    y = item.rect.top,
+                    ancho = item.rect.width(),
+                    alto = item.rect.height(),
+                    visible = item.visible,
+                    zoom = item.zoom,
+                    panX = item.panX,
+                    panY = item.panY
+                )
+            )
+        }
+        val imagenes = ArrayList<ImagenPlantilla>()
+        escena.items.filterIsInstance<ImageItem>().forEach { item ->
+            val uri = item.uri
+            if (!uri.isNullOrBlank()) {
+                imagenes.add(
+                    ImagenPlantilla(
+                        uri = uri,
+                        nombre = item.label,
+                        x = item.rect.left,
+                        y = item.rect.top,
+                        ancho = item.rect.width(),
+                        alto = item.rect.height(),
+                        visible = item.visible,
+                        opacidad = item.opacity
+                    )
+                )
+            }
+        }
+        val textos = ArrayList<TextoPlantilla>()
+        escena.items.filterIsInstance<TextoItem>().forEach { item ->
+            textos.add(
+                TextoPlantilla(
+                    texto = item.texto,
+                    fuente = item.fuente,
+                    color = item.color,
+                    animacion = item.animacion,
+                    tamano = item.tamano,
+                    x = item.rect.left,
+                    y = item.rect.top,
+                    ancho = item.rect.width(),
+                    alto = item.rect.height(),
+                    visible = item.visible,
+                    opacidad = item.opacity
+                )
+            )
+        }
+        return EscenaPlantilla(nombre, camaras, imagenes, textos)
+    }
+
+    /** Rehace una escena del lienzo a partir de la que guardó la plantilla. */
+    private fun escenaDePlantilla(guardada: EscenaPlantilla): Scene {
+        val escena = Scene()
+        escena.aspect = b.canvas.scene.aspect
+        guardada.camaras.forEach { c ->
+            val item = escena.addCam(c.slot) ?: return@forEach
+            item.rect.set(c.x, c.y, c.x + c.ancho, c.y + c.alto)
+            item.visible = c.visible
+            item.zoom = c.zoom
+            item.panX = c.panX
+            item.panY = c.panY
+        }
+        guardada.imagenes.forEach { i ->
+            runCatching {
+                val bitmap = loadScaledBitmap(Uri.parse(i.uri)) ?: return@forEach
+                val rect = RectF(i.x, i.y, i.x + i.ancho, i.y + i.alto)
+                val item = escena.addImage(bitmap, i.nombre, i.uri, rect)
+                item.visible = i.visible
+                item.opacity = i.opacidad
+            }
+        }
+        guardada.textos.forEach { t ->
+            runCatching {
+                val mapa = Textos.rasterizar(
+                    TextoGuardado(
+                        id = "",
+                        texto = t.texto,
+                        fuente = t.fuente,
+                        color = t.color,
+                        animacion = t.animacion,
+                        tamano = t.tamano
+                    )
+                )
+                val item = TextoItem(
+                    escena.nextId(), t.texto, t.fuente, t.animacion, null, mapa, t.color, t.tamano
+                )
+                item.rect.set(t.x, t.y, t.x + t.ancho, t.y + t.alto)
+                item.visible = t.visible
+                item.opacity = t.opacidad
+                escena.agregar(item)
+            }
+        }
+        return escena
+    }
+
     // ================================================================ Escenas del Modo Gaming
 
     /** Una escena del Modo Gaming: su nombre y su composición completa. */
@@ -9790,9 +9920,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         }
         fila?.addView(tarjetaAgregarEscena(), celdaParams())
-        if (total % 2 != 0) {
-            fila?.addView(Space(this), celdaParams())
-        }
+        // Hueco de relleno para que la tarjeta «+» mida lo mismo que las demás.
+        fila?.addView(Space(this), celdaParams())
     }
 
     /** Tarjeta de una escena: nombre, cuántas fuentes tiene y marca de «al aire». */

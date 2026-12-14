@@ -82,7 +82,9 @@ data class Plantilla(
     val ajustes: AjustesPlantilla = AjustesPlantilla(),
     val transicion: TransicionPlantilla = TransicionPlantilla(),
     val medios: List<MedioPlantilla> = emptyList(),
-    val textos: List<TextoPlantilla> = emptyList()
+    val textos: List<TextoPlantilla> = emptyList(),
+    /** Set completo de escenas (Modo Gaming). Si viene vacío, la plantilla es de una sola escena. */
+    val escenas: List<EscenaPlantilla> = emptyList()
 ) {
     fun aJson(): String {
         val raiz = JSONObject()
@@ -142,6 +144,18 @@ data class Plantilla(
             )
         }
         raiz.put("textos", txts)
+
+        val escs = JSONArray()
+        escenas.forEach { e ->
+            escs.put(
+                JSONObject()
+                    .put("nombre", e.nombre)
+                    .put("camaras", camsAJson(e.camaras))
+                    .put("imagenes", imagenesAJson(e.imagenes))
+                    .put("textos", textosAJson(e.textos))
+            )
+        }
+        raiz.put("escenas", escs)
 
         raiz.put(
             "ajustes",
@@ -250,6 +264,20 @@ data class Plantilla(
                         )
                     }
                 }
+                val escenas = ArrayList<EscenaPlantilla>()
+                raiz.optJSONArray("escenas")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        escenas.add(
+                            EscenaPlantilla(
+                                nombre = o.optString("nombre", "Escena ${i + 1}"),
+                                camaras = leerCams(o.optJSONArray("camaras")),
+                                imagenes = leerImagenes(o.optJSONArray("imagenes")),
+                                textos = leerTextos(o.optJSONArray("textos"))
+                            )
+                        )
+                    }
+                }
                 val aj = raiz.optJSONObject("ajustes")
                 val ajustes = AjustesPlantilla(
                     modo = aj?.optString("modo", "ambos") ?: "ambos",
@@ -274,7 +302,8 @@ data class Plantilla(
                     ajustes = ajustes,
                     transicion = transicion,
                     medios = medios,
-                    textos = textos
+                    textos = textos,
+                    escenas = escenas
                 )
             } catch (t: Throwable) {
                 L.e("plantillas", "plantilla ilegible: ${t.message}", t)
@@ -282,6 +311,148 @@ data class Plantilla(
             }
         }
     }
+}
+
+/**
+ * Una escena dentro de una plantilla: su nombre y sus propias cámaras, overlays y textos.
+ *
+ * En el Modo Gaming una plantilla guarda **el set completo de escenas** (cada una con lo que se ve)
+ * más los medios que se usan ahí. Así cada plantilla tiene sus propios sets (Jorge, 13/12/2026).
+ */
+data class EscenaPlantilla(
+    val nombre: String,
+    val camaras: List<CamPlantilla> = emptyList(),
+    val imagenes: List<ImagenPlantilla> = emptyList(),
+    val textos: List<TextoPlantilla> = emptyList()
+)
+
+private fun camsAJson(lista: List<CamPlantilla>): JSONArray {
+    val arr = JSONArray()
+    lista.forEach { c ->
+        arr.put(
+            JSONObject()
+                .put("slot", c.slot)
+                .put("capa", c.capa)
+                .put("x", c.x.toDouble())
+                .put("y", c.y.toDouble())
+                .put("w", c.ancho.toDouble())
+                .put("h", c.alto.toDouble())
+                .put("visible", c.visible)
+                .put("zoom", c.zoom.toDouble())
+                .put("panX", c.panX.toDouble())
+                .put("panY", c.panY.toDouble())
+        )
+    }
+    return arr
+}
+
+private fun imagenesAJson(lista: List<ImagenPlantilla>): JSONArray {
+    val arr = JSONArray()
+    lista.forEach { i ->
+        arr.put(
+            JSONObject()
+                .put("uri", i.uri)
+                .put("nombre", i.nombre)
+                .put("x", i.x.toDouble())
+                .put("y", i.y.toDouble())
+                .put("w", i.ancho.toDouble())
+                .put("h", i.alto.toDouble())
+                .put("visible", i.visible)
+                .put("opacidad", i.opacidad.toDouble())
+        )
+    }
+    return arr
+}
+
+private fun textosAJson(lista: List<TextoPlantilla>): JSONArray {
+    val arr = JSONArray()
+    lista.forEach { t ->
+        arr.put(
+            JSONObject()
+                .put("texto", t.texto)
+                .put("fuente", t.fuente)
+                .put("color", t.color)
+                .put("animacion", t.animacion)
+                .put("tamano", t.tamano.toDouble())
+                .put("x", t.x.toDouble())
+                .put("y", t.y.toDouble())
+                .put("w", t.ancho.toDouble())
+                .put("h", t.alto.toDouble())
+                .put("visible", t.visible)
+                .put("opacidad", t.opacidad.toDouble())
+        )
+    }
+    return arr
+}
+
+private fun leerCams(arr: JSONArray?): List<CamPlantilla> {
+    val lista = ArrayList<CamPlantilla>()
+    arr ?: return lista
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        lista.add(
+            CamPlantilla(
+                slot = o.optInt("slot", 0),
+                capa = o.optString("capa", "A"),
+                x = o.optDouble("x", 0.0).toFloat(),
+                y = o.optDouble("y", 0.0).toFloat(),
+                ancho = o.optDouble("w", 1.0).toFloat(),
+                alto = o.optDouble("h", 1.0).toFloat(),
+                visible = o.optBoolean("visible", true),
+                zoom = o.optDouble("zoom", 1.0).toFloat(),
+                panX = o.optDouble("panX", 0.0).toFloat(),
+                panY = o.optDouble("panY", 0.0).toFloat()
+            )
+        )
+    }
+    return lista
+}
+
+private fun leerImagenes(arr: JSONArray?): List<ImagenPlantilla> {
+    val lista = ArrayList<ImagenPlantilla>()
+    arr ?: return lista
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        lista.add(
+            ImagenPlantilla(
+                uri = o.optString("uri", ""),
+                nombre = o.optString("nombre", "Overlay"),
+                x = o.optDouble("x", 0.0).toFloat(),
+                y = o.optDouble("y", 0.0).toFloat(),
+                ancho = o.optDouble("w", 0.4).toFloat(),
+                alto = o.optDouble("h", 0.2).toFloat(),
+                visible = o.optBoolean("visible", true),
+                opacidad = o.optDouble("opacidad", 1.0).toFloat()
+            )
+        )
+    }
+    return lista
+}
+
+private fun leerTextos(arr: JSONArray?): List<TextoPlantilla> {
+    val lista = ArrayList<TextoPlantilla>()
+    arr ?: return lista
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val contenido = o.optString("texto", "")
+        if (contenido.isBlank()) continue
+        lista.add(
+            TextoPlantilla(
+                texto = contenido,
+                fuente = o.optString("fuente", "Sans negrita"),
+                color = o.optInt("color", 0xFFFFFFFF.toInt()),
+                animacion = o.optString("animacion", "fundido"),
+                tamano = o.optDouble("tamano", 1.0).toFloat(),
+                x = o.optDouble("x", 0.21).toFloat(),
+                y = o.optDouble("y", 0.30).toFloat(),
+                ancho = o.optDouble("w", 0.58).toFloat(),
+                alto = o.optDouble("h", 0.20).toFloat(),
+                visible = o.optBoolean("visible", true),
+                opacidad = o.optDouble("opacidad", 1.0).toFloat()
+            )
+        )
+    }
+    return lista
 }
 
 /** Almacén de plantillas en disco (una por archivo JSON). */
