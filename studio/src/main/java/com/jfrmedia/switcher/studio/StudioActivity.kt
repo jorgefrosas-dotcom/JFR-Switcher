@@ -10070,13 +10070,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         }
         fila?.addView(tarjetaAgregarEscena(), celdaParams())
-        // Hueco de relleno para que la tarjeta «+» mida lo mismo que las demás.
-        fila?.addView(Space(this), celdaParams())
+        // Hueco de relleno SOLO cuando la tarjeta «+» quedó sola en su fila (total par). Con
+        // total non, «+» comparte la fila con la última escena: si además se mete un hueco,
+        // las tres celdas se reparten el ancho y la última escena salía más chica (Jorge, 14/12).
+        if (total % 2 == 0) fila?.addView(Space(this), celdaParams())
         // Cualquier cambio en la lista se guarda solo (por si la app se cierra de golpe).
         programarGuardadoSesion()
     }
 
-    /** Tarjeta de una escena: nombre, cuántas fuentes tiene y marca de «al aire». */
+    /** Tarjeta de una escena: el chip (fuentes/overlays y «AL AIRE») y el nombre FUERA, debajo. */
     private fun tarjetaEscena(indice: Int, escena: EscenaGaming): View {
         val alAire = indice == alAireGaming
         val caja = AspectFrameLayout(this).apply {
@@ -10090,16 +10092,6 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             gravity = Gravity.CENTER
             setPadding(8.dp, 6.dp, 8.dp, 6.dp)
         }
-        columna.addView(
-            TextView(this).apply {
-                text = escena.nombre
-                textSize = 13f
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
-            }
-        )
         columna.addView(
             TextView(this).apply {
                 text = "${escena.escena.cams().size} fuentes · ${escena.escena.images().size} overlays"
@@ -10136,10 +10128,38 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             menuEscena(indice)
             true
         }
-        return caja
+        // @JS-ESCENA-NOMBRE (14/12/2026): el nombre va FUERA del chip, debajo. El chip queda para
+        // lo visual (fuentes/overlays y «AL AIRE») y el nombre se lee igual en todas las escenas.
+        val contenedor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        contenedor.addView(
+            caja,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        contenedor.addView(
+            TextView(this).apply {
+                text = escena.nombre
+                textSize = 11f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+                setPadding(2.dp, 3.dp, 2.dp, 0)
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 20.dp)
+        )
+        contenedor.isClickable = true
+        contenedor.setOnClickListener { ponerEscenaAlAire(indice) }
+        contenedor.setOnLongClickListener {
+            menuEscena(indice)
+            true
+        }
+        return contenedor
     }
 
-    /** Tarjeta «+» para crear una escena nueva. */
+    /** Tarjeta «+» para crear una escena nueva (mismo tamaño que las demás). */
     private fun tarjetaAgregarEscena(): View {
         val caja = AspectFrameLayout(this).apply {
             aspect = aspectoFuente
@@ -10160,7 +10180,20 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             )
         )
         caja.setOnClickListener { dialogoNuevaEscena() }
-        return caja
+        val contenedor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        contenedor.addView(
+            caja,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        // Mismo renglón que el nombre de las escenas, para que todas las tarjetas midan igual.
+        contenedor.addView(
+            Space(this),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 20.dp)
+        )
+        return contenedor
     }
 
     /** Cuadro para elegir si la escena nueva arranca vacía o como copia de la que está al aire. */
@@ -10180,6 +10213,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                         escenasGaming.add(EscenaGaming("Escena ${escenasGaming.size + 1}", copia))
                     }
                     refreshEscenasGaming()
+                    // @JS-ESCENA-NOMBRE: al crear una escena se pide su nombre en seguida, para
+                    // distinguirla en la lista y en la plantilla (Jorge, 14/12/2026).
+                    renombrarEscena(escenasGaming.size - 1)
                 }
                 .setNegativeButton("Cancelar", null)
                 .show(),
@@ -10254,10 +10290,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     /** Pone una escena al aire: es la que se edita y la que sale en la grabación. */
     private fun ponerEscenaAlAire(indice: Int) {
         val escena = escenasGaming.getOrNull(indice) ?: return
-        if (sesionEnCurso() && indice != alAireGaming) {
-            toast("Detén la grabación para cambiar de escena")
-            return
-        }
+        // @JS-ESCENA-EN-VIVO (14/12/2026): se permite cambiar de escena MIENTRAS se graba o se
+        // transmite (Jorge): el cambio va como corte directo sobre el monitor de programa. Lo que
+        // sigue bloqueado en sesión es EDITAR la escena (mover, estirar, agregar o quitar fuentes).
         guardarEscenaActual()
         alAireGaming = indice
         b.canvas.scene = escena.escena
