@@ -1213,6 +1213,16 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             }
             return
         }
+        // @JS-GAMING-ENGANCHE (13/12/2026): en Gaming la escena la arma Jorge tocando las
+        // tarjetas, así que al conectar SOLO se engancha el video. Antes esto caía en la lógica de
+        // las capas A/B: la 1.ª cámara se ponía sola a pantalla completa (encima de la escena
+        // guardada) y la 2.ª y 3.ª se quedaban SIN video, con la última imagen pegada.
+        if (modoGaming) {
+            runCatching { adjuntar(session.slot, track) }
+            b.canvas.requestRender()
+            refreshUi()
+            return
+        }
         if (camA == null && camB == null) {
             assignCamera(session.slot, 'A')
         } else if (camA == session.slot || camB == session.slot) {
@@ -1229,6 +1239,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // ambiente, se vuelve sola a la mesa con los jugadores.
         if (modoTcg) {
             runCatching { aplicarEscenaTcg() }
+            b.canvas.requestRender()
+            refreshUi()
+            return
+        }
+        // @JS-GAMING-ENGANCHE: en Gaming la escena es de Jorge. Si una cámara se cae, su hueco
+        // se queda en la escena (vacío) para que vuelva sola al reconectar; antes se borraba.
+        if (modoGaming) {
             b.canvas.requestRender()
             refreshUi()
             return
@@ -9193,9 +9210,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
      */
     private var escenaPreviewGuardada: Scene? = null
 
-    /** Vista que va **al aire**: en Modo Studio es el monitor de programa. */
+    /** Vista que va **al aire**: en Modo Studio es el monitor de programa; en Gaming, el propio lienzo. */
     private fun vistaAlAire(): CompositorView =
-        if (modoStudio) monitorPrograma ?: b.canvas else b.canvas
+        // @JS-GAMING-PROGRAMA (13/12/2026): en Gaming hay UN solo monitor y es `b.canvas`
+        // (el de PROGRAMA). El segundo compositor (`monitorPrograma`) no está en la pantalla, así
+        // que devolverlo aquí hacía que grabar/transmitir, "AL AIRE" y el medidor de fps
+        // miraran una escena vieja y no la que Jorge está viendo.
+        if (modoStudio && !modoGaming) monitorPrograma ?: b.canvas else b.canvas
 
     /** Escena que está al aire (la que se graba y la que va a los celulares). */
     private fun escenaAlAire(): Scene = vistaAlAire().scene
@@ -9206,7 +9227,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         runCatching { b.canvas.attachTrack(slot, track) }
         // El monitor de programa solo se usa en Modo Studio. Fuera de él, engancharle la pista
         // duplicaba el trabajo por cada cámara (CPU altísima y, con ella, el programa se trababa).
-        if (modoStudio) runCatching { monitorPrograma?.attachTrack(slot, track) }
+        // En Gaming tampoco: ahí el monitor de PROGRAMA es el lienzo (`b.canvas`) y el segundo
+        // compositor no está en la pantalla.
+        if (modoStudio && !modoGaming) runCatching { monitorPrograma?.attachTrack(slot, track) }
     }
 
     /** Suelta la pista de los dos monitores. */
@@ -9283,10 +9306,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             b.canvas.moverCamaras = true
         }
         // Ahora el monitor sí se usa: se le enganchan las cámaras que ya estaban conectadas.
-        hub.all().forEach { session ->
-            session.videoTrack?.let { pista -> monitor.attachTrack(session.slot, pista) }
+        // En Gaming no: ahí solo hay un monitor y es el lienzo (ver `vistaAlAire`).
+        if (!esGaming) {
+            hub.all().forEach { session ->
+                session.videoTrack?.let { pista -> monitor.attachTrack(session.slot, pista) }
+            }
+            localCam.track?.let { pista -> monitor.attachTrack(LocalCam.SLOT, pista) }
         }
-        localCam.track?.let { pista -> monitor.attachTrack(LocalCam.SLOT, pista) }
         construirLayoutStudio()
         aplicarAspectoEstudio()
         b.canvas.requestRender()
@@ -9332,6 +9358,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private fun clonarEscena(origen: Scene): Scene {
         val nueva = Scene()
         nueva.aspect = origen.aspect
+        nueva.maxCams = origen.maxCams   // @JS-GAMING-TOPE-6: la copia conserva el tope (6 en Gaming)
         origen.items.forEach { item ->
             val copia: CanvasItem? = when (item) {
                 is CamItem -> CamItem(nueva.nextId(), item.slot).apply {
@@ -9866,6 +9893,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private fun escenaDePlantilla(guardada: EscenaPlantilla): Scene {
         val escena = Scene()
         escena.aspect = b.canvas.scene.aspect
+        // Solo se usa para escenas de Gaming (plantillas con escenas y la sesión guardada): el
+        // tope tiene que ser 6 ANTES de agregar las cámaras, o las de más de 2 se pierden al leer.
+        escena.maxCams = 6
         guardada.camaras.forEach { c ->
             val item = escena.addCam(c.slot) ?: return@forEach
             item.rect.set(c.x, c.y, c.x + c.ancho, c.y + c.alto)
@@ -9910,7 +9940,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     // ================================================================ Escenas del Modo Gaming
 
     /** Una escena del Modo Gaming: su nombre y su composición completa. */
-    private class EscenaGaming(var nombre: String, var escena: Scene)
+    private class EscenaGaming(var nombre: String, var escena: Scene) {
+        init {
+            // @JS-GAMING-TOPE-6 (13/12/2026): `Scene()` nace con el tope de 2 del Modo Studio.
+            // Las escenas de Gaming (nuevas, copiadas y las que vuelven del archivo de sesión)
+            // se quedaban con 2, y la 3.ª cámara ya no se podía agregar ("La escena ya tiene
+            // 2 fuentes"). Toda escena de Gaming admite 6.
+            escena.maxCams = 6
+        }
+    }
 
     private val escenasGaming = ArrayList<EscenaGaming>()
 
