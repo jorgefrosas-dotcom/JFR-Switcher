@@ -901,6 +901,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         // Los últimos medios de la sesión anterior: ya con la parrilla y la orientación listas.
         cargarMediosRecientes()
+        // @JS-OVERLAY-BIBLIOTECA: los overlays de imagen también se recuerdan entre sesiones.
+        cargarOverlays()
 
         // El vúmetro de arriba muestra la entrada desde que se abre la app (el micrófono lo abre
         // ajustarAudioVivo() con onResume); al grabar o transmitir toma el nivel del grabador.
@@ -909,6 +911,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         applyWindowInsets()
         wireHub()
         wireClicks()
+        configurarSoltarOverlays()
         montarControlesAudio()
         if (esPantallaCelular()) aplicarModoCelular()
         // Chips de la barra superior, todos del mismo tamaño (tablet y celular).
@@ -3320,6 +3323,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 return
             }
             val item = b.canvas.scene.addImage(bitmap, "Overlay", uri.toString())
+            // @JS-OVERLAY-BIBLIOTECA: queda guardado en la biblioteca para arrastrarlo a otras escenas.
+            if (overlays.none { it.uri == uri.toString() }) {
+                overlays.add(OverlayFuente(uri.toString(), "Overlay", bitmap))
+                guardarOverlays()
+            }
             b.canvas.requestRender()
             onSelectionChanged(item)
             toast("Imagen agregada: arrástrala en el lienzo")
@@ -4337,6 +4345,154 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }.apply { isDaemon = true }.start()
     }
 
+    // ------------------------------------------------- overlays (biblioteca) @JS-OVERLAY-BIBLIOTECA
+
+    /**
+     * Un overlay es una imagen guardada en la **biblioteca**: se arrastra al monitor para meterla
+     * a la escena, y puede estar en varias escenas y repetida dentro de la misma. Cada vez que se
+     * suelta se crea un `ImageItem` propio en esa escena (con el mismo uri).
+     */
+    data class OverlayFuente(val uri: String, val nombre: String, var bitmap: Bitmap?)
+
+    private val overlays = ArrayList<OverlayFuente>()
+    private var overlaysListos = false
+
+    private fun guardarOverlays() {
+        if (!overlaysListos) return
+        val arr = org.json.JSONArray()
+        for (o in overlays) {
+            arr.put(org.json.JSONObject().put("uri", o.uri).put("nombre", o.nombre))
+        }
+        runCatching {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(CLAVE_OVERLAYS, arr.toString()).commit()
+        }.onFailure { L.w("overlay", "no se pudo guardar la biblioteca: ${it.message}") }
+    }
+
+    private fun cargarOverlays() {
+        val guardados = getSharedPreferences(PREFS, MODE_PRIVATE).getString(CLAVE_OVERLAYS, null)
+        if (!guardados.isNullOrBlank()) {
+            runCatching {
+                val arr = org.json.JSONArray(guardados)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val uri = o.optString("uri")
+                    if (uri.isEmpty()) continue
+                    if (!medioDisponible(uri)) continue
+                    val bmp = runCatching { loadScaledBitmap(Uri.parse(uri)) }.getOrNull()
+                    overlays.add(OverlayFuente(uri, o.optString("nombre", "Overlay"), bmp))
+                }
+            }.onFailure { L.w("overlay", "no se pudo leer la biblioteca: ${it.message}") }
+        }
+        overlaysListos = true
+    }
+
+    /** Mete a la biblioteca los overlays que ya vengan dentro de una escena (plantillas, sesión). */
+    private fun sincronizarOverlaysDesdeEscena(escena: Scene) {
+        var cambio = false
+        escena.images().forEach { img ->
+            if (img is TextoItem) return@forEach
+            val uri = img.uri
+            if (uri.isNullOrBlank()) return@forEach
+            if (overlays.none { it.uri == uri }) {
+                overlays.add(OverlayFuente(uri, img.label.ifBlank { "Overlay" }, img.bitmap))
+                cambio = true
+            }
+        }
+        if (cambio) guardarOverlays()
+    }
+
+    /** Agrega una copia del overlay a la escena actual; si se da [cx]/[cy] (0..1) se centra ahí. */
+    private fun agregarOverlayEnEscena(o: OverlayFuente, cx: Float? = null, cy: Float? = null): ImageItem? {
+        val escena = b.canvas.scene
+        val bmp = o.bitmap ?: runCatching { loadScaledBitmap(Uri.parse(o.uri)) }.getOrNull()
+        if (bmp == null) {
+            toast("No se pudo abrir el overlay")
+            return null
+        }
+        o.bitmap = bmp
+        val item = escena.addImage(bmp, o.nombre, o.uri) ?: return null
+        if (cx != null && cy != null) {
+            val w = item.rect.width()
+            val h = item.rect.height()
+            val l = (cx - w / 2f).coerceIn(0f, (1f - w).coerceAtLeast(0f))
+            val t = (cy - h / 2f).coerceIn(0f, (1f - h).coerceAtLeast(0f))
+            item.rect.set(l, t, l + w, t + h)
+        }
+        item.visible = true
+        escena.selectedId = item.id
+        escena.touch()
+        b.canvas.requestRender()
+        onSelectionChanged(item)
+        refreshOverlayTiles()
+        return item
+    }
+
+    /**
+     * Tocar el chip de un overlay: lo **apaga / enciende** en la escena actual (no lo borra).
+     * Si la escena todavía no lo tiene, lo agrega (centrado, tamaño por omisión).
+     */
+    private fun alternarOverlayBiblioteca(o: OverlayFuente) {
+        val escena = b.canvas.scene
+        val instancias = escena.images().filter { it !is TextoItem && it.uri == o.uri }
+        if (instancias.isEmpty()) {
+            agregarOverlayEnEscena(o)
+            return
+        }
+        val encender = instancias.none { it.visible }
+        instancias.forEach { it.visible = encender }
+        if (encender) {
+            escena.selectedId = instancias.first().id
+        } else if (instancias.map { it.id }.contains(escena.selectedId)) {
+            escena.selectedId = null
+        }
+        escena.touch()
+        b.canvas.requestRender()
+        onSelectionChanged(escena.selected())
+        refreshOverlayTiles()
+    }
+
+    /** La X del chip: quita el overlay de la biblioteca y de todas las escenas donde esté. */
+    private fun eliminarOverlayBiblioteca(o: OverlayFuente) {
+        val escenas = LinkedHashSet<Scene>()
+        escenas.add(b.canvas.scene)
+        escenas.addAll(escenasGaming.map { it.escena })
+        monitorPrograma?.scene?.let { escenas.add(it) }
+        escenas.forEach { esc ->
+            esc.images().filter { it !is TextoItem && it.uri == o.uri }.forEach { esc.remove(it) }
+            esc.touch()
+        }
+        overlays.remove(o)
+        guardarOverlays()
+        b.canvas.requestRender()
+        monitorPrograma?.requestRender()
+        refreshOverlayTiles()
+        onSelectionChanged(b.canvas.scene.selected())
+        toast("Overlay eliminado")
+    }
+
+    /** @JS-OVERLAY-BIBLIOTECA: soltar un chip de overlay en el monitor lo agrega a la escena. */
+    private fun configurarSoltarOverlays() {
+        b.canvasHost.setOnDragListener { _, event ->
+            when (event.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> true
+                android.view.DragEvent.ACTION_DRAG_ENTERED -> true
+                android.view.DragEvent.ACTION_DRAG_LOCATION -> true
+                android.view.DragEvent.ACTION_DRAG_EXITED -> true
+                android.view.DragEvent.ACTION_DROP -> {
+                    val fuente = event.localState as? OverlayFuente
+                    if (fuente == null) return@setOnDragListener false
+                    val w = b.canvasHost.width.toFloat()
+                    val h = b.canvasHost.height.toFloat()
+                    if (w <= 0f || h <= 0f) return@setOnDragListener false
+                    agregarOverlayEnEscena(fuente, event.x / w, event.y / h)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     /** Botón chico de la columna de cámaras (Modo Pokémon TCG): fondo oscuro y borde suave. */
     private fun botonAccionTcg(rotulo: String, accion: () -> Unit): View =
         TextView(this).apply {
@@ -4366,17 +4522,21 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             setMargins(4.dp, 4.dp, 4.dp, 4.dp)
         }
 
-    /** Reconstruye las tarjetas de overlays (3 por fila) + la tarjeta de agregar. */
+    /** Reconstruye el grupo OVERLAYS: textos de esta escena + biblioteca de overlays + «+ Overlay». */
     private fun refreshOverlayTiles() {
         if (!::overlayContainer.isInitialized) return
         overlayContainer.removeAllViews()
         // El banner del torneo y los chips de las cámaras son del modo, no overlays del usuario.
         val propios = setOfNotNull(bannerTcg?.id) +
             chipsTcgUno.map { it.id } + chipsTcgDos.map { it.id }
-        val imagenes = b.canvas.scene.images().filter { it.id !in propios }
+        val escena = b.canvas.scene
+        val textos = escena.images().filterIsInstance<TextoItem>().filter { it.id !in propios }
+        // @JS-OVERLAY-BIBLIOTECA: las imágenes salen de la biblioteca (no solo de esta escena):
+        // así se pueden arrastrar a cualquier escena y repetir dentro de la misma.
+        sincronizarOverlaysDesdeEscena(escena)
         val cols = columnasFuentes()
-        // Primera celda: crear texto. Después los overlays puestos y al final «+ Overlay».
-        val total = 2 + imagenes.size
+        // Primera celda: crear texto. Después los textos, la biblioteca de overlays y «+ Overlay».
+        val total = 2 + textos.size + overlays.size
         val filas = (total + cols - 1) / cols
 
         for (fila in 0 until filas) {
@@ -4396,21 +4556,42 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 }
                 when {
                     index == 0 -> filaView.addView(tarjetaCrearTexto(), celdaParams())
-                    index - 1 < imagenes.size -> {
-                        val item = imagenes[index - 1]
+                    index - 1 < textos.size -> {
+                        val item = textos[index - 1]
                         val tile = OverlayTileView(this)
                         tile.modoVertical(lienzoVertical)
                         // En Gaming la tarjeta sigue la tira plana de las fuentes.
                         if (modoGaming) tile.modoAspecto(aspectoFuente)
                         tile.bind(
-                            item = item,
-                            selected = b.canvas.scene.selectedId == item.id,
+                            nombre = item.label,
+                            bitmap = item.bitmap,
+                            encendido = item.visible,
+                            seleccionado = escena.selectedId == item.id,
+                            enEscena = true,
+                            arrastre = null,
                             onTap = { toggleOverlay(item) },
                             onDelete = { borrarOverlay(item) }
                         )
                         filaView.addView(tile, celdaParams())
                     }
-
+                    index - 1 - textos.size < overlays.size -> {
+                        val o = overlays[index - 1 - textos.size]
+                        val instancias = escena.images().filter { it !is TextoItem && it.uri == o.uri }
+                        val tile = OverlayTileView(this)
+                        tile.modoVertical(lienzoVertical)
+                        if (modoGaming) tile.modoAspecto(aspectoFuente)
+                        tile.bind(
+                            nombre = o.nombre,
+                            bitmap = o.bitmap,
+                            encendido = instancias.any { it.visible },
+                            seleccionado = instancias.any { it.id == escena.selectedId },
+                            enEscena = instancias.isNotEmpty(),
+                            arrastre = o,
+                            onTap = { alternarOverlayBiblioteca(o) },
+                            onDelete = { eliminarOverlayBiblioteca(o) }
+                        )
+                        filaView.addView(tile, celdaParams())
+                    }
                     else -> filaView.addView(tarjetaAgregarOverlay(), celdaParams())
                 }
             }
@@ -10353,6 +10534,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         b.canvas.scene = escena.escena
         reengancharEscena()
         refreshEscenasGaming()
+        // @JS-OVERLAY-BIBLIOTECA: al cambiar de escena, los chips de overlays se rehacen con el
+        // estado de la escena nueva (encendido/oculto) y se puede arrastrar a esta.
+        refreshOverlayTiles()
         actualizarInfoLienzo()
         toast("${escena.nombre} al aire")
         // Y la nueva se captura en cuanto el monitor la haya dibujado.
@@ -13891,6 +14075,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         private const val CLAVE_TABLET_FRONTAL = "tablet_cam_frontal"
         private const val CLAVE_VERTICAL = "vertical"
         private const val CLAVE_MEDIOS = "medios_recientes"
+        /** @JS-OVERLAY-BIBLIOTECA: lista de overlays de imagen guardados (uri + nombre). */
+        private const val CLAVE_OVERLAYS = "overlays_biblioteca"
 
         /** La mesa del Modo Pokémon pide 1080p aparte del resto de las cámaras. */
         private const val CLAVE_MESA_1080 = "mesa_1080"
