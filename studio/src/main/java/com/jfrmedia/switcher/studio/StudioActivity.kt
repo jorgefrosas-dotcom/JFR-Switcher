@@ -1399,8 +1399,15 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             }
             return
         }
-        // Modo Gaming: tocar una tarjeta la pone en el preview para acomodarla a mano.
+        // Modo Gaming: tocar una tarjeta la pone en la escena para acomodarla a mano.
+        // @JS-GAMING-CONECTAR (13/12/2026): si el hueco todavía no tiene cámara, tocar su
+        // tarjeta abre el QR para conectar una. Antes metía una cámara vacía a la escena y
+        // parecía que "no dejaba" agregar la 2.ª o 3.ª cámara.
         if (modoGaming) {
+            if (slot != LocalCam.SLOT && !fuenteDisponible(slot)) {
+                showPairing()
+                return
+            }
             agregarFuenteGaming(slot)
             return
         }
