@@ -1069,6 +1069,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     override fun onResume() {
         super.onResume()
         enPrimerPlano = true
+        // @JS-FONDO-ACTIVO (14/12/2026): el servicio en primer plano se queda puesto mientras el
+        // Switcher está abierto, aunque no se esté grabando. Sin él, al salir a la galería o al
+        // navegador Android cortaba la red del proceso a los ~5 s y se caían las cámaras.
+        com.jfrmedia.switcher.studio.stream.EmisionService.iniciar(this)
         // El vúmetro empieza a moverse en cuanto la app está a la vista.
         ajustarAudioVivo()
         pantallaCompleta()
@@ -1119,6 +1123,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         runCatching { localCam.detener() }
         runCatching { if (recorder.isRecording) { vistaAlAire().endRecordingOutput(); recorder.stop() } }
         runCatching { audioRemoto.detener() }
+        // @JS-FONDO-ACTIVO: al cerrarse la app se quita el servicio en primer plano.
+        runCatching { com.jfrmedia.switcher.studio.stream.EmisionService.detener(this) }
         hub.audioPort = 0
         runCatching { server.stop() }
         runCatching { hub.shutdown() }
@@ -3419,7 +3425,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     }
 
     private fun detenerProteccionSesion() {
-        com.jfrmedia.switcher.studio.stream.EmisionService.detener(this)
+        // @JS-FONDO-ACTIVO: NO se para el servicio al terminar de grabar. Se queda en primer
+        // plano mientras el Switcher siga abierto para que las cámaras no se desconecten al
+        // salir a la galería o al navegador. Se para al cerrar la app (onDestroy).
         uiHandler.removeCallbacks(vigilarVideo)
         // Las cámaras vuelven a seguir la posición del teléfono.
         bloquearRotacionCamaras(false)
