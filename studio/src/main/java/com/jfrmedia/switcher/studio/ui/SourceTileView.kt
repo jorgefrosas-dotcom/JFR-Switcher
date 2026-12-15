@@ -152,7 +152,7 @@ class SourceTileView @JvmOverloads constructor(
         txtStatus.textSize = if (chico) 8f else 10f
         txtNumber.textSize = if (chico) 9f else 12f
         txtBadge.textSize = if (chico) 9f else 11f
-        txtBateria.textSize = if (chico) 12f else 15f
+        txtBateria.textSize = if (chico) 22f else 26f
     }
 
     /**
@@ -165,7 +165,7 @@ class SourceTileView @JvmOverloads constructor(
         txtStatus.textSize = 7f
         txtNumber.textSize = 9f
         txtBadge.textSize = 8f
-        txtBateria.textSize = 12f
+        txtBateria.textSize = 20f
         txtName.maxLines = 1
         txtStatus.maxLines = 1
         estadoComoIcono = true

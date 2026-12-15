@@ -48,7 +48,7 @@
         android:background="@drawable/bg_tile_scrim"
         android:orientation="vertical"
         android:paddingStart="8dp"
-        android:paddingEnd="30dp"
+        android:paddingEnd="64dp"
         android:paddingTop="8dp"
         android:paddingBottom="4dp">
 
@@ -87,7 +87,7 @@
         android:includeFontPadding="false"
         android:text="100%"
         android:textColor="@color/text_primary"
-        android:textSize="15sp"
+        android:textSize="26sp"
         android:visibility="gone" />
 
     <TextView

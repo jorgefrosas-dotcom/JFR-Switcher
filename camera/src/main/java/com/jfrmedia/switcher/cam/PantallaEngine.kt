@@ -2,6 +2,7 @@ package com.jfrmedia.switcher.cam
 
 import android.content.Context
 import android.media.projection.MediaProjection
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -479,11 +480,24 @@ class PantallaEngine(contexto: Context, private val escucha: Escucha) {
     // Estado y cierre
     // =====================================================================
 
+    /** @JS-BATERIA-PANTALLA (14/12/2026): la sesión de pantalla también reporta la batería. */
+    private var ultimaBateria = -2
+
+    private fun nivelBateria(): Int {
+        return try {
+            val gestor: BatteryManager? = app.getSystemService(BatteryManager::class.java)
+            val porcentaje = gestor?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            if (porcentaje in 0..100) porcentaje else -1
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
     private fun enviarEstado() {
         canal?.send(
             Msg.builder(Proto.STATE)
                 .put(Proto.K_FUENTE, Proto.FUENTE_PANTALLA)
-                .put(Proto.K_BATTERY, -1)
+                .put(Proto.K_BATTERY, nivelBateria())
                 .put(Proto.K_ROTACION, 0)
                 .build()
         )
@@ -499,6 +513,12 @@ class PantallaEngine(contexto: Context, private val escucha: Escucha) {
                     .put(Proto.K_KBPS, KBPS)
                     .build()
             )
+            // La batería cambia despacio: solo se manda el estado cuando cambia.
+            val bateria = nivelBateria()
+            if (bateria != ultimaBateria) {
+                ultimaBateria = bateria
+                enviarEstado()
+            }
             hiloPrincipal.postDelayed(this, INTERVALO_MS)
         }
     }
