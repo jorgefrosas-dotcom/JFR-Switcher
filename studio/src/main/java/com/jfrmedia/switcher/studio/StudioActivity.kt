@@ -1221,6 +1221,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             runCatching { adjuntar(session.slot, track) }
             b.canvas.requestRender()
             refreshUi()
+            // @JS-ESCENA-PREVIEW: cuando ya hay cuadros de esta cámara, se renueva la miniatura
+            // de la escena al aire (antes salía oscura si se capturaba al arrancar).
+            programarMiniaturaEscena(2000)
             return
         }
         if (camA == null && camB == null) {
@@ -8500,7 +8503,11 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     override fun onSceneChanged() {
         // Gaming: mover, estirar o cambiar algo de la escena también se guarda solo.
-        if (modoGaming) programarGuardadoSesion()
+        if (modoGaming) {
+            programarGuardadoSesion()
+            // @JS-ESCENA-PREVIEW: y su miniatura se rehace para que refleje el cambio.
+            programarMiniaturaEscena(800)
+        }
         // En Modo TCG la escena es fija: si una cámara se coloca sola, se le devuelve su sitio.
         if (!modoTcg || aplicandoRectTcg) return
         aplicarRectangulosTcg()
@@ -9948,6 +9955,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
     /** Una escena del Modo Gaming: su nombre y su composición completa. */
     private class EscenaGaming(var nombre: String, var escena: Scene) {
+        /** Último cuadro real capturado del monitor cuando esta escena estuvo al aire. */
+        var miniatura: Bitmap? = null
+
         init {
             // @JS-GAMING-TOPE-6 (13/12/2026): `Scene()` nace con el tope de 2 del Modo Studio.
             // Las escenas de Gaming (nuevas, copiadas y las que vuelven del archivo de sesión)
@@ -10031,6 +10041,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         guardarEscenaActual()
         refreshEscenasGaming()
+        // @JS-ESCENA-PREVIEW: la escena que arranca al aire también estrena su miniatura real
+        // (programada: a los 1.5 s ya llegaron cuadros de las cámaras conectadas).
+        programarMiniaturaEscena(1500)
     }
 
     /** Guarda en la escena al aire lo que Jorge tenga armado en el lienzo. */
@@ -10087,42 +10100,57 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             isClickable = true
             isFocusable = true
         }
-        val columna = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(8.dp, 6.dp, 8.dp, 6.dp)
-        }
-        columna.addView(
-            TextView(this).apply {
-                text = "${escena.escena.cams().size} fuentes · ${escena.escena.images().size} overlays"
-                textSize = 9.5f
-                gravity = Gravity.CENTER
-                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
+        // @JS-ESCENA-PREVIEW (14/12/2026): el chip muestra una miniatura de la composición.
+        // Si la escena ya estuvo al aire, es el último cuadro real capturado del monitor; si
+        // todavía no, un esquema de los recuadros de sus fuentes.
+        val previa: View = escena.miniatura?.let { bmp ->
+            ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(android.graphics.Color.parseColor("#0C0E11"))
+                setImageBitmap(bmp)
             }
-        )
-        if (alAire) {
-            columna.addView(
-                TextView(this).apply {
-                    text = "AL AIRE"
-                    textSize = 10f
-                    gravity = Gravity.CENTER
-                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.bg_root))
-                    setBackgroundResource(R.drawable.bg_pill_accent)
-                    setPadding(10.dp, 3.dp, 10.dp, 3.dp)
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = 4.dp }
-            )
+        } ?: com.jfrmedia.switcher.studio.ui.VistaEscena(this).apply {
+            setEscena(escena.escena)
         }
         caja.addView(
-            columna,
+            previa,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        // Conteo discreto abajo a la izquierda.
+        caja.addView(
+            TextView(this).apply {
+                text = "${escena.escena.cams().size} fuentes · ${escena.escena.images().size} overlays"
+                textSize = 8.5f
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_primary))
+                setBackgroundColor(android.graphics.Color.parseColor("#99000000"))
+                setPadding(5.dp, 1.dp, 5.dp, 1.dp)
+                maxLines = 1
+            },
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.START
+            ).apply { marginStart = 4.dp; bottomMargin = 4.dp }
+        )
+        if (alAire) {
+            caja.addView(
+                TextView(this).apply {
+                    text = "AL AIRE"
+                    textSize = 9.5f
+                    setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.bg_root))
+                    setBackgroundResource(R.drawable.bg_pill_accent)
+                    setPadding(7.dp, 2.dp, 7.dp, 2.dp)
+                },
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.END
+                ).apply { topMargin = 4.dp; marginEnd = 4.dp }
+            )
+        }
         caja.setOnClickListener { ponerEscenaAlAire(indice) }
         caja.setOnLongClickListener {
             menuEscena(indice)
@@ -10216,6 +10244,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     // @JS-ESCENA-NOMBRE: al crear una escena se pide su nombre en seguida, para
                     // distinguirla en la lista y en la plantilla (Jorge, 14/12/2026).
                     renombrarEscena(escenasGaming.size - 1)
+                    programarMiniaturaEscena(600)
                 }
                 .setNegativeButton("Cancelar", null)
                 .show(),
@@ -10287,12 +10316,30 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         refreshEscenasGaming()
     }
 
+    /** @JS-ESCENA-PREVIEW (14/12/2026): miniaturas reales de TODAS las escenas, para elegir de un vistazo. */
+    private fun capturarMiniaturaEscenaActual() {
+        if (!modoGaming) return
+        if (escenasGaming.isEmpty()) return
+        val bmps = runCatching {
+            b.canvas.pedirMiniaturas(escenasGaming.map { it.escena })
+        }.getOrNull() ?: return
+        var cambio = false
+        escenasGaming.forEachIndexed { i, e ->
+            val bmp = bmps.getOrNull(i) ?: return@forEachIndexed
+            e.miniatura = bmp
+            cambio = true
+        }
+        if (cambio) refreshEscenasGaming()
+    }
+
     /** Pone una escena al aire: es la que se edita y la que sale en la grabación. */
     private fun ponerEscenaAlAire(indice: Int) {
         val escena = escenasGaming.getOrNull(indice) ?: return
         // @JS-ESCENA-EN-VIVO (14/12/2026): se permite cambiar de escena MIENTRAS se graba o se
         // transmite (Jorge): el cambio va como corte directo sobre el monitor de programa. Lo que
         // sigue bloqueado en sesión es EDITAR la escena (mover, estirar, agregar o quitar fuentes).
+        // @JS-ESCENA-PREVIEW: antes de salir se guarda la miniatura de la escena que deja el aire.
+        capturarMiniaturaEscenaActual()
         guardarEscenaActual()
         alAireGaming = indice
         b.canvas.scene = escena.escena
@@ -10300,6 +10347,17 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         refreshEscenasGaming()
         actualizarInfoLienzo()
         toast("${escena.nombre} al aire")
+        // Y la nueva se captura en cuanto el monitor la haya dibujado.
+        programarMiniaturaEscena(700)
+    }
+
+    /** @JS-ESCENA-PREVIEW: una sola captura pendiente (reaplaza la anterior si llegan varias). */
+    private val miniEscena = Runnable { capturarMiniaturaEscenaActual() }
+
+    private fun programarMiniaturaEscena(ms: Long) {
+        if (!modoGaming) return
+        b.canvas.removeCallbacks(miniEscena)
+        b.canvas.postDelayed(miniEscena, ms)
     }
 
     /** Nombres de los modos de fusión, en el mismo orden que el compositor. */

@@ -2,7 +2,10 @@ package com.jfrmedia.switcher.studio.canvas
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.media.MediaPlayer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import android.net.Uri
 import android.graphics.SurfaceTexture
 import android.graphics.RectF
@@ -89,6 +92,17 @@ class CompositorView @JvmOverloads constructor(
     private var recordSurface: EGLSurface? = null
     private var recW = 1920
     private var recH = 1080
+
+    /** Miniatura pendiente del monitor (para la tarjeta de la escena). (Jorge, 14/12/2026) */
+    @Volatile private var capturaPendiente: ((Bitmap?) -> Unit)? = null
+
+    /** @JS-ESCENA-PREVIEW: petición de miniaturas de TODAS las escenas (se dibujan fuera de pantalla). */
+    private class PeticionMiniaturas(val escenas: List<Scene>) {
+        val espera = java.util.concurrent.CountDownLatch(1)
+        @Volatile var resultado: List<Bitmap?> = emptyList()
+    }
+    @Volatile private var peticionMiniaturas: PeticionMiniaturas? = null
+    @Volatile private var dibujandoMiniatura = false
 
     /** true cuando la salida de grabación es la del emisor (RTMP), que invierte la Y. */
     var salidaInvertida = false
@@ -267,9 +281,47 @@ class CompositorView @JvmOverloads constructor(
                         pumpFrames()
                         GLES20.glViewport(0, 0, width, height)
                         drawScene(width, height, withSelection = true)
+                        // @JS-ESCENA-PREVIEW (14/12/2026): si alguien pidió la miniatura de la escena,
+                        // se lee el cuadro que acaba de dibujarse (antes del swap) y se entrega en pequeño.
+                        capturaPendiente?.let { cb ->
+                            capturaPendiente = null
+                            try {
+                                val w = width
+                                val h = height
+                                val el = IntArray(4)
+                                GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, el, 0)
+                                val vx = el[0] + (el[2] - w) / 2
+                                val vy = el[1] + (el[3] - h) / 2
+                                val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+                                GLES20.glReadPixels(vx, vy, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                bmp.copyPixelsFromBuffer(buf)
+                                val m = Matrix().apply { postScale(1f, -1f) }
+                                val volteada = Bitmap.createBitmap(bmp, 0, 0, w, h, m, false)
+                                bmp.recycle()
+                                val anchoMini = 360
+                                val altoMini = (anchoMini * h / w).coerceAtLeast(1)
+                                val mini = Bitmap.createScaledBitmap(volteada, anchoMini, altoMini, true)
+                                volteada.recycle()
+                                cb(mini)
+                            } catch (t: Throwable) {
+                                L.e("gl", "miniatura: ${t.message}", t)
+                                cb(null)
+                            }
+                        }
                         egl.swap(ds, 0)
                     }
                     val t1 = System.nanoTime()
+
+                    // @JS-ESCENA-PREVIEW: si se pidieron miniaturas de las escenas, se dibujan
+                    // aquí fuera de pantalla (FBO) sin tocar la escena que se está viendo.
+                    peticionMiniaturas?.let { p ->
+                        peticionMiniaturas = null
+                        val res = ArrayList<Bitmap?>()
+                        for (sc in p.escenas) res.add(miniaturaFueraDePantalla(sc))
+                        p.resultado = res
+                        p.espera.countDown()
+                    }
 
                     val rs = recordSurface
                     // La salida del emisor usa Y hacia arriba: se invierte solo para ese destino.
@@ -515,7 +567,8 @@ class CompositorView @JvmOverloads constructor(
     private fun drawScene(outW: Int, outH: Int, withSelection: Boolean) {
         // Si el video que estaba al aire ya no está en la escena (se quitó del programa, se eliminó
         // de MEDIOS o se cambió de escenario), se corta: su audio no puede seguir sonando.
-        videoItem?.let { item -> if (!scene.items.contains(item)) terminarVideo() }
+        // (Al dibujar una miniatura fuera de pantalla no se toca el video que está sonando.)
+        if (!dibujandoMiniatura) videoItem?.let { item -> if (!scene.items.contains(item)) terminarVideo() }
 
         // Diagnóstico: cada ~2 segundos se anota qué está dibujando este monitor.
         drawCuenta++
@@ -991,6 +1044,91 @@ class CompositorView @JvmOverloads constructor(
         synchronized(lock) {
             dirty = true
             lock.notifyAll()
+        }
+    }
+
+    /**
+     * Pide una miniatura del monitor (como se ve ahora mismo) para la tarjeta de una escena.
+     * Se llama desde la interfaz y espera el cuadro del hilo de GL (máx. 800 ms).
+     */
+    fun pedirCapturaMiniatura(): Bitmap? {
+        val espera = java.util.concurrent.CountDownLatch(1)
+        var res: Bitmap? = null
+        capturaPendiente = { bmp ->
+            res = bmp
+            espera.countDown()
+        }
+        requestRender()
+        return if (espera.await(800, java.util.concurrent.TimeUnit.MILLISECONDS)) res else null
+    }
+
+    /**
+     * @JS-ESCENA-PREVIEW: miniaturas reales de varias escenas, dibujadas fuera de pantalla (FBO)
+     * con las texturas que ya tienen las cámaras. Devuelve la misma cantidad de bitmaps (o null
+     * en cada uno que no se pudo). Se llama desde la interfaz; espera al hilo de GL máx. 1.5 s.
+     */
+    fun pedirMiniaturas(escenas: List<Scene>): List<Bitmap?> {
+        if (escenas.isEmpty()) return emptyList()
+        val p = PeticionMiniaturas(escenas.toList())
+        peticionMiniaturas = p
+        requestRender()
+        return if (p.espera.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) p.resultado
+        else List(escenas.size) { null }
+    }
+
+    /** Dibuja [sc] en un FBO del tamaño de una miniatura y lo devuelve como Bitmap. */
+    private fun miniaturaFueraDePantalla(sc: Scene): Bitmap? {
+        val ancho = 360
+        val alto = (ancho / sc.aspect).toInt().coerceAtLeast(1)
+        var fbo = 0
+        var tex = 0
+        val ids = IntArray(1)
+        try {
+            GLES20.glGenFramebuffers(1, ids, 0)
+            fbo = ids[0]
+            GLES20.glGenTextures(1, ids, 0)
+            tex = ids[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+            GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, ancho, alto, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+            )
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+            GLES20.glFramebufferTexture2D(
+                GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D, tex, 0
+            )
+            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                return null
+            }
+            val guardada = scene
+            scene = sc
+            dibujandoMiniatura = true
+            try {
+                GLES20.glViewport(0, 0, ancho, alto)
+                drawScene(ancho, alto, withSelection = false)
+                val buf = ByteBuffer.allocateDirect(ancho * alto * 4).order(ByteOrder.nativeOrder())
+                GLES20.glReadPixels(0, 0, ancho, alto, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+                val bmp = Bitmap.createBitmap(ancho, alto, Bitmap.Config.ARGB_8888)
+                bmp.copyPixelsFromBuffer(buf)
+                val m = Matrix().apply { postScale(1f, -1f) }
+                val volteada = Bitmap.createBitmap(bmp, 0, 0, ancho, alto, m, false)
+                bmp.recycle()
+                return volteada
+            } finally {
+                dibujandoMiniatura = false
+                scene = guardada
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                if (width > 0 && height > 0) GLES20.glViewport(0, 0, width, height)
+            }
+        } catch (t: Throwable) {
+            L.e("gl", "miniatura de escena: ${t.message}", t)
+            return null
+        } finally {
+            if (tex != 0) GLES20.glDeleteTextures(1, intArrayOf(tex), 0)
+            if (fbo != 0) GLES20.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
         }
     }
 
