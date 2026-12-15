@@ -30,6 +30,14 @@ class SourceTileView @JvmOverloads constructor(
     private val txtName: TextView
     private val txtStatus: TextView
     private val txtHint: TextView
+    private val txtBateria: TextView
+
+    /** @JS-BATERIA-GRANDE: marco naranja que parpadea cuando la batería de la cámara está baja. */
+    private var vistaAlerta: View? = null
+    /** Marco verde de la cámara que está en programa (activa). */
+    private var vistaMarcoActivo: View? = null
+    private var animAlerta: android.animation.ObjectAnimator? = null
+    private var bateriaBaja = false
 
     private var fijadoLocal = false
     private var rendererReady = false
@@ -45,6 +53,42 @@ class SourceTileView @JvmOverloads constructor(
         txtName = findViewById(R.id.tileName)
         txtStatus = findViewById(R.id.tileStatus)
         txtHint = findViewById(R.id.tileHint)
+        txtBateria = findViewById(R.id.tileBattery)
+        // Marco de la cámara activa (en programa): verde. Va como vista hija para que la alerta
+        // de batería (naranja parpadeante, arriba) pueda quedar por encima.
+        val marco = View(context).apply {
+            background = androidx.core.content.ContextCompat.getDrawable(
+                context, R.drawable.bg_marco_camara_activa
+            )
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        addView(
+            marco,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        vistaMarcoActivo = marco
+        // Marco de alerta (mismo dibujo del marco de «en programa», pero parpadeando).
+        val borde = View(context).apply {
+            background = androidx.core.content.ContextCompat.getDrawable(
+                context, R.drawable.bg_marco_programa
+            )
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        addView(
+            borde,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        vistaAlerta = borde
         setBackgroundResource(R.drawable.bg_tile)
         isClickable = true
         isFocusable = true
@@ -108,6 +152,7 @@ class SourceTileView @JvmOverloads constructor(
         txtStatus.textSize = if (chico) 8f else 10f
         txtNumber.textSize = if (chico) 9f else 12f
         txtBadge.textSize = if (chico) 9f else 11f
+        txtBateria.textSize = if (chico) 12f else 15f
     }
 
     /**
@@ -120,6 +165,7 @@ class SourceTileView @JvmOverloads constructor(
         txtStatus.textSize = 7f
         txtNumber.textSize = 9f
         txtBadge.textSize = 8f
+        txtBateria.textSize = 12f
         txtName.maxLines = 1
         txtStatus.maxLines = 1
         estadoComoIcono = true
@@ -232,6 +278,7 @@ class SourceTileView @JvmOverloads constructor(
         txtHint.visibility = View.GONE
         txtName.text = session.name
         estado("En vivo · ${session.preset.width}×${session.preset.height}", true)
+        actualizarBateria(session.battery)
         refreshBorder()
     }
 
@@ -262,6 +309,8 @@ class SourceTileView @JvmOverloads constructor(
         if (!encendida) fijadoLocal = false
         txtName.text = nombre
         txtNumber.text = "T"
+        txtBateria.visibility = View.GONE
+        ponerAlertaBateria(false)
         if (!encendida) {
             runCatching { currentTrack?.removeSink(video) }
             currentTrack = null
@@ -277,22 +326,78 @@ class SourceTileView @JvmOverloads constructor(
     fun refreshInfo(session: CameraSession?) {
         if (session == null) {
             estado("Sin conectar", false)
+            txtBateria.visibility = View.GONE
+            ponerAlertaBateria(false)
             return
         }
         txtName.text = nombreFijo ?: session.name
-        val battery = if (session.battery in 1..100) " · ${session.battery}%" else ""
+        actualizarBateria(session.battery)
         val conectadaAhora = session.state == com.jfrmedia.switcher.studio.rtc.CamState.STREAMING ||
             session.state == com.jfrmedia.switcher.studio.rtc.CamState.CONNECTED
         val texto = when (session.state) {
             com.jfrmedia.switcher.studio.rtc.CamState.STREAMING ->
-                "${session.fps.coerceAtLeast(0)} fps${battery}"
+                "${session.fps.coerceAtLeast(0)} fps"
 
             com.jfrmedia.switcher.studio.rtc.CamState.CONNECTING -> "Conectando…"
-            com.jfrmedia.switcher.studio.rtc.CamState.CONNECTED -> "Emparejada${battery}"
+            com.jfrmedia.switcher.studio.rtc.CamState.CONNECTED -> "Emparejada"
             com.jfrmedia.switcher.studio.rtc.CamState.ERROR -> session.lastError.ifEmpty { "Error" }
             com.jfrmedia.switcher.studio.rtc.CamState.CLOSED -> "Desconectada"
         }
         estado(texto, conectadaAhora)
+    }
+
+    /**
+     * @JS-BATERIA-GRANDE (14/12/2026): batería visible y grande en la tarjeta (todos los modos).
+     * Con 20 % o menos se pone en naranja y el marco de la tarjeta parpadea.
+     */
+    private fun actualizarBateria(nivel: Int) {
+        if (nivel !in 1..100) {
+            txtBateria.visibility = View.GONE
+            ponerAlertaBateria(false)
+            return
+        }
+        txtBateria.text = "$nivel%"
+        txtBateria.setTextColor(
+            androidx.core.content.ContextCompat.getColor(
+                context,
+                if (nivel <= 20) R.color.accent else R.color.text_primary
+            )
+        )
+        txtBateria.visibility = View.VISIBLE
+        ponerAlertaBateria(nivel <= 20)
+    }
+
+    private fun ponerAlertaBateria(activa: Boolean) {
+        val vista = vistaAlerta ?: return
+        bateriaBaja = activa
+        if (!activa) {
+            animAlerta?.cancel()
+            animAlerta = null
+            vista.alpha = 1f
+            vista.visibility = View.GONE
+            return
+        }
+        if (vista.visibility != View.VISIBLE || animAlerta == null) {
+            vista.visibility = View.VISIBLE
+            animAlerta?.cancel()
+            animAlerta = android.animation.ObjectAnimator.ofFloat(vista, View.ALPHA, 0.2f, 1f).apply {
+                duration = 550
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                start()
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        animAlerta?.cancel()
+        animAlerta = null
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (bateriaBaja) ponerAlertaBateria(true)
     }
 
     fun clearSession() {
@@ -307,6 +412,8 @@ class SourceTileView @JvmOverloads constructor(
         estado("Sin conectar", false)
         txtBadge.visibility = View.GONE
         chipPantalla?.visibility = View.GONE
+        txtBateria.visibility = View.GONE
+        ponerAlertaBateria(false)
         setBackgroundResource(R.drawable.bg_tile)
     }
 
@@ -359,15 +466,12 @@ class SourceTileView @JvmOverloads constructor(
     }
 
     /**
-     * Marco naranja cuando esta fuente es la que está **en programa** (al aire).
-     * Se dibuja como `foreground`, así convive con el fondo de capa A/B.
+     * Marco de la fuente que está **en programa** (activa): verde.
+     * Se dibuja como `foreground`, así convive con el fondo de capa A/B y con la alerta de
+     * batería baja (naranja parpadeante), que es un borde aparte (Jorge, 14/12/2026).
      */
     fun marcarEnPrograma(activo: Boolean) {
-        foreground = if (activo) {
-            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_marco_programa)
-        } else {
-            null
-        }
+        vistaMarcoActivo?.visibility = if (activo) View.VISIBLE else View.GONE
     }
 
     private fun refreshBorder() {
@@ -382,6 +486,8 @@ class SourceTileView @JvmOverloads constructor(
     }
 
     fun release() {
+        animAlerta?.cancel()
+        animAlerta = null
         currentTrack?.removeSink(video)
         currentTrack = null
         runCatching { video.release() }

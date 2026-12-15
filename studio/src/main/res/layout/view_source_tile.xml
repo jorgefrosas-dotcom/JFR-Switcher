@@ -74,6 +74,22 @@
             android:textSize="9sp" />
     </LinearLayout>
 
+    <!-- @JS-BATERIA-GRANDE (14/12/2026): la batería de la cámara, aparte y más grande.
+         Se ve en todos los modos; en naranja y con marco parpadeante si baja de 20 %. -->
+    <TextView
+        android:id="@+id/tileBattery"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="5dp"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:text="100%"
+        android:textColor="@color/text_primary"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/tileHint"
         android:layout_width="wrap_content"
