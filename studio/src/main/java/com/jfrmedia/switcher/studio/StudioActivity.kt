@@ -4471,7 +4471,126 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         toast("Overlay eliminado")
     }
 
-    /** @JS-OVERLAY-BIBLIOTECA: soltar un chip de overlay en el monitor lo agrega a la escena. */
+    // ------------------------------------------- textos con la misma biblioteca
+
+    /** @JS-OVERLAY-BIBLIOTECA: dato que viaja al arrastrar el chip de un TEXTO al monitor. */
+    data class ArrastreTexto(val t: TextoGuardado)
+
+    /** Un texto de la biblioteca corresponde a esta instancia (por id o por su contenido). */
+    private fun coincideTexto(item: TextoItem, t: TextoGuardado): Boolean =
+        (item.guardadoId != null && item.guardadoId == t.id) ||
+            (item.texto == t.texto && item.fuente == t.fuente && item.animacion == t.animacion &&
+                item.color == t.color && item.tamano == t.tamano)
+
+    private fun textosEnEscena(escena: Scene, t: TextoGuardado): List<TextoItem> =
+        escena.images().filterIsInstance<TextoItem>().filter { coincideTexto(it, t) }
+
+    /** Los textos que ya vengan dentro de una escena (plantillas, sesión) entran a la biblioteca. */
+    private fun sincronizarTextosDesdeEscena(escena: Scene) {
+        val guardados = Textos.listar(this)
+        var cambio = false
+        escena.images().filterIsInstance<TextoItem>().forEach { item ->
+            if (guardados.none { coincideTexto(item, it) }) {
+                val g = TextoGuardado(
+                    id = item.guardadoId?.takeIf { it.isNotBlank() } ?: Textos.nuevoId(),
+                    texto = item.texto,
+                    fuente = item.fuente,
+                    color = item.color,
+                    animacion = item.animacion,
+                    tamano = item.tamano
+                )
+                if (Textos.guardar(this, g)) cambio = true
+            }
+        }
+        if (cambio) refreshBiblioteca()
+    }
+
+    /** Agrega una copia del texto a la escena actual; [cx]/[cy] (0..1) es dónde se suelta. */
+    private fun agregarTextoEnEscena(t: TextoGuardado, cx: Float? = null, cy: Float? = null): TextoItem? {
+        val escena = b.canvas.scene
+        val mapa = runCatching { Textos.rasterizar(t) }.getOrNull()
+        if (mapa == null) {
+            toast("No se pudo dibujar el texto")
+            return null
+        }
+        val item = TextoItem(
+            escena.nextId(), t.texto, t.fuente, t.animacion, t.id, mapa, t.color, t.tamano
+        )
+        val aspecto = mapa.width.toFloat() / mapa.height.toFloat()
+        val ancho = 0.58f
+        val alto = (ancho * escena.aspect / aspecto).coerceAtMost(0.85f)
+        val l = cx?.let { (it - ancho / 2f).coerceIn(0f, (1f - ancho).coerceAtLeast(0f)) }
+            ?: ((1f - ancho) / 2f)
+        val tp = cy?.let { (it - alto / 2f).coerceIn(0f, (1f - alto).coerceAtLeast(0f)) }
+            ?: (if (vertical) 0.26f else 0.30f)
+        item.rect.set(l, tp, l + ancho, tp + alto)
+        item.animInicio = System.nanoTime()
+        escena.agregar(item)
+        animarEntradaDeTexto()
+        b.canvas.requestRender()
+        onSelectionChanged(item)
+        refreshOverlayTiles()
+        return item
+    }
+
+    /**
+     * Tocar el chip de un texto: lo enciende / apaga en la escena actual (todas sus copias), con
+     * la animación de salida / entrada. Si la escena no lo tiene, lo agrega. Nunca lo borra.
+     */
+    private fun alternarTextoBiblioteca(t: TextoGuardado) {
+        val escena = b.canvas.scene
+        val instancias = textosEnEscena(escena, t)
+        if (instancias.isEmpty()) {
+            agregarTextoAlPrograma(t)
+            refreshOverlayTiles()
+            return
+        }
+        val encender = instancias.none { it.visible }
+        if (!encender) {
+            instancias.filter { it.visible }.forEach { item ->
+                animarSalidaDeTexto(item) {
+                    item.visible = false
+                    if (escena.selectedId == item.id) escena.selectedId = null
+                    escena.touch()
+                    b.canvas.requestRender()
+                    refreshOverlayTiles()
+                }
+            }
+            return
+        }
+        instancias.forEach { item ->
+            item.visible = true
+            item.animSalida = 0L
+            item.animInicio = System.nanoTime()
+        }
+        animarEntradaDeTexto()
+        escena.selectedId = instancias.first().id
+        escena.touch()
+        b.canvas.requestRender()
+        onSelectionChanged(instancias.first())
+        refreshOverlayTiles()
+    }
+
+    /** La X del chip de texto: lo quita de la biblioteca y de todas las escenas donde esté. */
+    private fun eliminarTextoBiblioteca(t: TextoGuardado) {
+        val escenas = LinkedHashSet<Scene>()
+        escenas.add(b.canvas.scene)
+        escenas.addAll(escenasGaming.map { it.escena })
+        monitorPrograma?.scene?.let { escenas.add(it) }
+        escenas.forEach { esc ->
+            textosEnEscena(esc, t).forEach { esc.remove(it) }
+            esc.touch()
+        }
+        Textos.borrar(this, t.id)
+        refreshBiblioteca()
+        b.canvas.requestRender()
+        monitorPrograma?.requestRender()
+        refreshOverlayTiles()
+        onSelectionChanged(b.canvas.scene.selected())
+        toast("Texto eliminado")
+    }
+
+    /** @JS-OVERLAY-BIBLIOTECA: soltar un chip (overlay o texto) en el monitor lo agrega a la escena. */
     private fun configurarSoltarOverlays() {
         b.canvasHost.setOnDragListener { _, event ->
             when (event.action) {
@@ -4480,12 +4599,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 android.view.DragEvent.ACTION_DRAG_LOCATION -> true
                 android.view.DragEvent.ACTION_DRAG_EXITED -> true
                 android.view.DragEvent.ACTION_DROP -> {
-                    val fuente = event.localState as? OverlayFuente
-                    if (fuente == null) return@setOnDragListener false
                     val w = b.canvasHost.width.toFloat()
                     val h = b.canvasHost.height.toFloat()
                     if (w <= 0f || h <= 0f) return@setOnDragListener false
-                    agregarOverlayEnEscena(fuente, event.x / w, event.y / h)
+                    when (val dato = event.localState) {
+                        is OverlayFuente -> agregarOverlayEnEscena(dato, event.x / w, event.y / h)
+                        is ArrastreTexto -> agregarTextoEnEscena(dato.t, event.x / w, event.y / h)
+                        else -> return@setOnDragListener false
+                    }
                     true
                 }
                 else -> false
@@ -4522,21 +4643,19 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             setMargins(4.dp, 4.dp, 4.dp, 4.dp)
         }
 
-    /** Reconstruye el grupo OVERLAYS: textos de esta escena + biblioteca de overlays + «+ Overlay». */
+    /** Reconstruye el grupo OVERLAYS: biblioteca de textos + biblioteca de overlays + «+ Overlay». */
     private fun refreshOverlayTiles() {
         if (!::overlayContainer.isInitialized) return
         overlayContainer.removeAllViews()
-        // El banner del torneo y los chips de las cámaras son del modo, no overlays del usuario.
-        val propios = setOfNotNull(bannerTcg?.id) +
-            chipsTcgUno.map { it.id } + chipsTcgDos.map { it.id }
         val escena = b.canvas.scene
-        val textos = escena.images().filterIsInstance<TextoItem>().filter { it.id !in propios }
-        // @JS-OVERLAY-BIBLIOTECA: las imágenes salen de la biblioteca (no solo de esta escena):
-        // así se pueden arrastrar a cualquier escena y repetir dentro de la misma.
+        // @JS-OVERLAY-BIBLIOTECA (14/12/2026): textos y overlays salen de su BIBLIOTECA (no solo
+        // de esta escena): se pueden arrastrar a cualquier escena y repetir dentro de la misma.
+        sincronizarTextosDesdeEscena(escena)
         sincronizarOverlaysDesdeEscena(escena)
+        val textosGuardados = Textos.listar(this)
         val cols = columnasFuentes()
-        // Primera celda: crear texto. Después los textos, la biblioteca de overlays y «+ Overlay».
-        val total = 2 + textos.size + overlays.size
+        // Primera celda: crear texto. Después los textos guardados, los overlays y «+ Overlay».
+        val total = 2 + textosGuardados.size + overlays.size
         val filas = (total + cols - 1) / cols
 
         for (fila in 0 until filas) {
@@ -4556,26 +4675,28 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 }
                 when {
                     index == 0 -> filaView.addView(tarjetaCrearTexto(), celdaParams())
-                    index - 1 < textos.size -> {
-                        val item = textos[index - 1]
+                    index - 1 < textosGuardados.size -> {
+                        val t = textosGuardados[index - 1]
+                        val instancias = textosEnEscena(escena, t)
                         val tile = OverlayTileView(this)
                         tile.modoVertical(lienzoVertical)
                         // En Gaming la tarjeta sigue la tira plana de las fuentes.
                         if (modoGaming) tile.modoAspecto(aspectoFuente)
+                        val mapa = runCatching { Textos.rasterizar(t) }.getOrNull()
                         tile.bind(
-                            nombre = item.label,
-                            bitmap = item.bitmap,
-                            encendido = item.visible,
-                            seleccionado = escena.selectedId == item.id,
-                            enEscena = true,
-                            arrastre = null,
-                            onTap = { toggleOverlay(item) },
-                            onDelete = { borrarOverlay(item) }
+                            nombre = t.texto,
+                            bitmap = mapa,
+                            encendido = instancias.any { it.visible },
+                            seleccionado = instancias.any { it.id == escena.selectedId },
+                            enEscena = instancias.isNotEmpty(),
+                            arrastre = ArrastreTexto(t),
+                            onTap = { alternarTextoBiblioteca(t) },
+                            onDelete = { eliminarTextoBiblioteca(t) }
                         )
                         filaView.addView(tile, celdaParams())
                     }
-                    index - 1 - textos.size < overlays.size -> {
-                        val o = overlays[index - 1 - textos.size]
+                    index - 1 - textosGuardados.size < overlays.size -> {
+                        val o = overlays[index - 1 - textosGuardados.size]
                         val instancias = escena.images().filter { it !is TextoItem && it.uri == o.uri }
                         val tile = OverlayTileView(this)
                         tile.modoVertical(lienzoVertical)
