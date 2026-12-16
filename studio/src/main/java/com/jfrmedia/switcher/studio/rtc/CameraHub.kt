@@ -57,6 +57,29 @@ class CameraHub {
     fun freeSlot(): Int? = slots.indexOfFirst { it == null || it.state == CamState.CLOSED }
         .takeIf { it >= 0 }
 
+    /**
+     * @JS-HUECOS-PERSISTENTES (15/12/2026): hueco guardado de cada aparato (por su nombre) para
+     * que al reconectarse vuelva al mismo lugar y las escenas no se llenen "con el primero que
+     * llega". [alAsignarHueco] avisa para guardarlo.
+     */
+    @Volatile var huecoPreferido: ((String) -> Int?)? = null
+    @Volatile var alAsignarHueco: ((String, Int) -> Unit)? = null
+
+    fun reasignarPorNombre(session: CameraSession, nombre: String): Int {
+        val pref = huecoPreferido?.invoke(nombre)
+        if (pref != null && pref in slots.indices && pref != session.slot && slots[pref] == null) {
+            val viejo = session.slot
+            slots[viejo] = null
+            session.slot = pref
+            slots[pref] = session
+            L.i("hub", "$nombre: hueco $viejo → $pref (guardado)")
+            onCountChanged?.invoke(count())
+            notifyChanged()
+        }
+        alAsignarHueco?.invoke(nombre, session.slot)
+        return session.slot
+    }
+
     fun put(session: CameraSession) {
         slots[session.slot] = session
         onCountChanged?.invoke(count())

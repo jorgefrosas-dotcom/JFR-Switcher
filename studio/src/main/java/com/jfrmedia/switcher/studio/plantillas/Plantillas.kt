@@ -17,7 +17,11 @@ data class CamPlantilla(
     val visible: Boolean = true,
     val zoom: Float = 1f,
     val panX: Float = 0f,
-    val panY: Float = 0f
+    val panY: Float = 0f,
+    /** @JS-ORDEN: lugar del item en el lienzo (0 = atrás, como se apilan). -1 = archivo viejo. */
+    val orden: Int = -1,
+    /** @JS-RECORTE: zona visible (l, t, r, b) en 0..1; vacío = sin recorte. */
+    val recorte: List<Float> = emptyList()
 )
 
 /** Ajustes de sesión que viajan con la plantilla. */
@@ -47,7 +51,11 @@ data class ImagenPlantilla(
     val ancho: Float,
     val alto: Float,
     val visible: Boolean = true,
-    val opacidad: Float = 1f
+    val opacidad: Float = 1f,
+    /** @JS-ORDEN: lugar del item en el lienzo (0 = atrás). -1 = archivo viejo. */
+    val orden: Int = -1,
+    /** @JS-RECORTE: zona visible (l, t, r, b) en 0..1; vacío = sin recorte. */
+    val recorte: List<Float> = emptyList()
 )
 
 /**
@@ -67,7 +75,11 @@ data class TextoPlantilla(
     val ancho: Float = 0.58f,
     val alto: Float = 0.20f,
     val visible: Boolean = true,
-    val opacidad: Float = 1f
+    val opacidad: Float = 1f,
+    /** @JS-ORDEN: lugar del item en el lienzo (0 = atrás). -1 = archivo viejo. */
+    val orden: Int = -1,
+    /** @JS-RECORTE: zona visible (l, t, r, b) en 0..1; vacío = sin recorte. */
+    val recorte: List<Float> = emptyList()
 )
 
 /**
@@ -92,58 +104,9 @@ data class Plantilla(
         raiz.put("vertical", vertical)
         raiz.put("version", 1)
 
-        val cams = JSONArray()
-        camaras.forEach { c ->
-            cams.put(
-                JSONObject()
-                    .put("slot", c.slot)
-                    .put("capa", c.capa)
-                    .put("x", c.x.toDouble())
-                    .put("y", c.y.toDouble())
-                    .put("w", c.ancho.toDouble())
-                    .put("h", c.alto.toDouble())
-                    .put("visible", c.visible)
-                    .put("zoom", c.zoom.toDouble())
-                    .put("panX", c.panX.toDouble())
-                    .put("panY", c.panY.toDouble())
-            )
-        }
-        raiz.put("camaras", cams)
-
-        val imgs = JSONArray()
-        imagenes.forEach { i ->
-            imgs.put(
-                JSONObject()
-                    .put("uri", i.uri)
-                    .put("nombre", i.nombre)
-                    .put("x", i.x.toDouble())
-                    .put("y", i.y.toDouble())
-                    .put("w", i.ancho.toDouble())
-                    .put("h", i.alto.toDouble())
-                    .put("visible", i.visible)
-                    .put("opacidad", i.opacidad.toDouble())
-            )
-        }
-        raiz.put("imagenes", imgs)
-
-        val txts = JSONArray()
-        textos.forEach { t ->
-            txts.put(
-                JSONObject()
-                    .put("texto", t.texto)
-                    .put("fuente", t.fuente)
-                    .put("color", t.color)
-                    .put("animacion", t.animacion)
-                    .put("tamano", t.tamano.toDouble())
-                    .put("x", t.x.toDouble())
-                    .put("y", t.y.toDouble())
-                    .put("w", t.ancho.toDouble())
-                    .put("h", t.alto.toDouble())
-                    .put("visible", t.visible)
-                    .put("opacidad", t.opacidad.toDouble())
-            )
-        }
-        raiz.put("textos", txts)
+        raiz.put("camaras", camsAJson(camaras))
+        raiz.put("imagenes", imagenesAJson(imagenes))
+        raiz.put("textos", textosAJson(textos))
 
         val escs = JSONArray()
         escenas.forEach { e ->
@@ -190,67 +153,9 @@ data class Plantilla(
         fun desdeJson(texto: String): Plantilla? {
             return try {
                 val raiz = JSONObject(texto)
-                val cams = ArrayList<CamPlantilla>()
-                raiz.optJSONArray("camaras")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        cams.add(
-                            CamPlantilla(
-                                slot = o.optInt("slot", 0),
-                                capa = o.optString("capa", "A"),
-                                x = o.optDouble("x", 0.0).toFloat(),
-                                y = o.optDouble("y", 0.0).toFloat(),
-                                ancho = o.optDouble("w", 1.0).toFloat(),
-                                alto = o.optDouble("h", 1.0).toFloat(),
-                                visible = o.optBoolean("visible", true),
-                                zoom = o.optDouble("zoom", 1.0).toFloat(),
-                                panX = o.optDouble("panX", 0.0).toFloat(),
-                                panY = o.optDouble("panY", 0.0).toFloat()
-                            )
-                        )
-                    }
-                }
-                val imgs = ArrayList<ImagenPlantilla>()
-                raiz.optJSONArray("imagenes")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        imgs.add(
-                            ImagenPlantilla(
-                                uri = o.optString("uri", ""),
-                                nombre = o.optString("nombre", "Overlay"),
-                                x = o.optDouble("x", 0.0).toFloat(),
-                                y = o.optDouble("y", 0.0).toFloat(),
-                                ancho = o.optDouble("w", 0.4).toFloat(),
-                                alto = o.optDouble("h", 0.2).toFloat(),
-                                visible = o.optBoolean("visible", true),
-                                opacidad = o.optDouble("opacidad", 1.0).toFloat()
-                            )
-                        )
-                    }
-                }
-                val textos = ArrayList<TextoPlantilla>()
-                raiz.optJSONArray("textos")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        val contenido = o.optString("texto", "")
-                        if (contenido.isBlank()) continue
-                        textos.add(
-                            TextoPlantilla(
-                                texto = contenido,
-                                fuente = o.optString("fuente", "Sans negrita"),
-                                color = o.optInt("color", 0xFFFFFFFF.toInt()),
-                                animacion = o.optString("animacion", "fundido"),
-                                tamano = o.optDouble("tamano", 1.0).toFloat(),
-                                x = o.optDouble("x", 0.21).toFloat(),
-                                y = o.optDouble("y", 0.30).toFloat(),
-                                ancho = o.optDouble("w", 0.58).toFloat(),
-                                alto = o.optDouble("h", 0.20).toFloat(),
-                                visible = o.optBoolean("visible", true),
-                                opacidad = o.optDouble("opacidad", 1.0).toFloat()
-                            )
-                        )
-                    }
-                }
+                val cams = leerCams(raiz.optJSONArray("camaras"))
+                val imgs = leerImagenes(raiz.optJSONArray("imagenes"))
+                val textos = leerTextos(raiz.optJSONArray("textos"))
                 val medios = ArrayList<MedioPlantilla>()
                 raiz.optJSONArray("medios")?.let { arr ->
                     for (i in 0 until arr.length()) {
@@ -326,6 +231,24 @@ data class EscenaPlantilla(
     val textos: List<TextoPlantilla> = emptyList()
 )
 
+/** @JS-RECORTE: arreglo [l,t,r,b] (vacío si no hay recorte guardado). */
+private fun recorteAJson(r: List<Float>): JSONArray {
+    val a = JSONArray()
+    if (r.size >= 4) for (i in 0 until 4) a.put(r[i].toDouble())
+    return a
+}
+
+private fun leerRecorte(o: JSONObject): List<Float> {
+    val a = o.optJSONArray("recorte") ?: return emptyList()
+    if (a.length() < 4) return emptyList()
+    return listOf(
+        a.optDouble(0, 0.0).toFloat(),
+        a.optDouble(1, 0.0).toFloat(),
+        a.optDouble(2, 1.0).toFloat(),
+        a.optDouble(3, 1.0).toFloat()
+    )
+}
+
 private fun camsAJson(lista: List<CamPlantilla>): JSONArray {
     val arr = JSONArray()
     lista.forEach { c ->
@@ -341,6 +264,8 @@ private fun camsAJson(lista: List<CamPlantilla>): JSONArray {
                 .put("zoom", c.zoom.toDouble())
                 .put("panX", c.panX.toDouble())
                 .put("panY", c.panY.toDouble())
+                .put("orden", c.orden)
+                .put("recorte", recorteAJson(c.recorte))
         )
     }
     return arr
@@ -359,6 +284,8 @@ private fun imagenesAJson(lista: List<ImagenPlantilla>): JSONArray {
                 .put("h", i.alto.toDouble())
                 .put("visible", i.visible)
                 .put("opacidad", i.opacidad.toDouble())
+                .put("orden", i.orden)
+                .put("recorte", recorteAJson(i.recorte))
         )
     }
     return arr
@@ -380,6 +307,8 @@ private fun textosAJson(lista: List<TextoPlantilla>): JSONArray {
                 .put("h", t.alto.toDouble())
                 .put("visible", t.visible)
                 .put("opacidad", t.opacidad.toDouble())
+                .put("orden", t.orden)
+                .put("recorte", recorteAJson(t.recorte))
         )
     }
     return arr
@@ -401,7 +330,9 @@ private fun leerCams(arr: JSONArray?): List<CamPlantilla> {
                 visible = o.optBoolean("visible", true),
                 zoom = o.optDouble("zoom", 1.0).toFloat(),
                 panX = o.optDouble("panX", 0.0).toFloat(),
-                panY = o.optDouble("panY", 0.0).toFloat()
+                panY = o.optDouble("panY", 0.0).toFloat(),
+                orden = o.optInt("orden", -1),
+                recorte = leerRecorte(o)
             )
         )
     }
@@ -422,7 +353,9 @@ private fun leerImagenes(arr: JSONArray?): List<ImagenPlantilla> {
                 ancho = o.optDouble("w", 0.4).toFloat(),
                 alto = o.optDouble("h", 0.2).toFloat(),
                 visible = o.optBoolean("visible", true),
-                opacidad = o.optDouble("opacidad", 1.0).toFloat()
+                opacidad = o.optDouble("opacidad", 1.0).toFloat(),
+                orden = o.optInt("orden", -1),
+                recorte = leerRecorte(o)
             )
         )
     }
@@ -448,7 +381,9 @@ private fun leerTextos(arr: JSONArray?): List<TextoPlantilla> {
                 ancho = o.optDouble("w", 0.58).toFloat(),
                 alto = o.optDouble("h", 0.20).toFloat(),
                 visible = o.optBoolean("visible", true),
-                opacidad = o.optDouble("opacidad", 1.0).toFloat()
+                opacidad = o.optDouble("opacidad", 1.0).toFloat(),
+                orden = o.optInt("orden", -1),
+                recorte = leerRecorte(o)
             )
         )
     }

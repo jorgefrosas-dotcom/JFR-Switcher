@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import kotlin.math.roundToInt
 import android.graphics.RectF
 import android.widget.EditText
 import android.widget.CheckBox
@@ -903,6 +904,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         cargarMediosRecientes()
         // @JS-OVERLAY-BIBLIOTECA: los overlays de imagen también se recuerdan entre sesiones.
         cargarOverlays()
+        // @JS-HUECOS-PERSISTENTES: qué aparato va en cada hueco (para no cruzar las escenas).
+        cargarHuecosCamaras()
 
         // El vúmetro de arriba muestra la entrada desde que se abre la app (el micrófono lo abre
         // ajustarAudioVivo() con onResume); al grabar o transmitir toma el nivel del grabador.
@@ -1228,6 +1231,13 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // guardada) y la 2.ª y 3.ª se quedaban SIN video, con la última imagen pegada.
         if (modoGaming) {
             runCatching { adjuntar(session.slot, track) }
+            // @JS-HUECOS-COLOR: si el hueco ya estaba en la escena (se agregó sin cámara), al
+            // conectar se actualiza: la pantalla compartida entra completa (sin recortes).
+            runCatching {
+                b.canvas.scene.camAt(session.slot)?.let { cam ->
+                    if (session.esPantalla) cam.encajar = true
+                }
+            }
             b.canvas.requestRender()
             refreshUi()
             // @JS-ESCENA-PREVIEW: cuando ya hay cuadros de esta cámara, se renueva la miniatura
@@ -1412,14 +1422,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             return
         }
         // Modo Gaming: tocar una tarjeta la pone en la escena para acomodarla a mano.
-        // @JS-GAMING-CONECTAR (13/12/2026): si el hueco todavía no tiene cámara, tocar su
-        // tarjeta abre el QR para conectar una. Antes metía una cámara vacía a la escena y
-        // parecía que "no dejaba" agregar la 2.ª o 3.ª cámara.
+        // @JS-HUECOS-COLOR (15/12/2026): se puede agregar el hueco aunque la cámara no esté
+        // conectada, para armar la escena sin los celulares. El espacio se ve del color del hueco
+        // y cuando el celular se conecte ocupa ese mismo lugar. El QR sigue en «＋ Cámara».
         if (modoGaming) {
-            if (slot != LocalCam.SLOT && !fuenteDisponible(slot)) {
-                showPairing()
-                return
-            }
             agregarFuenteGaming(slot)
             return
         }
@@ -1968,6 +1974,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         hub.mover(desde, hasta)
         origen?.slot = hasta
         destino?.slot = desde
+        // @JS-HUECOS-PERSISTENTES: el nuevo orden también queda guardado.
+        recordarHuecosCamaras()
         // Lo que estaba dibujado en esos huecos (preview y programa) cambia de hueco con ellas.
         runCatching {
             listOfNotNull(b.canvas.scene, monitorPrograma?.scene).distinct().forEach { escena ->
@@ -4588,6 +4596,46 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         refreshOverlayTiles()
         onSelectionChanged(b.canvas.scene.selected())
         toast("Texto eliminado")
+    }
+
+    // ------------------------------------ @JS-HUECOS-PERSISTENTES (15/12/2026)
+
+    /** Nombre del aparato → hueco que tenía. Así al reconectar vuelve a su lugar y no se cruzan. */
+    private val huecosCamaras = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun cargarHuecosCamaras() {
+        runCatching {
+            val s = getSharedPreferences(PREFS, MODE_PRIVATE).getString(CLAVE_HUECOS_CAMARAS, null)
+            if (!s.isNullOrBlank()) {
+                val o = org.json.JSONObject(s)
+                for (k in o.keys()) {
+                    val v = o.optInt(k, -1)
+                    if (v in 0..5) huecosCamaras[k] = v
+                }
+            }
+        }
+        hub.huecoPreferido = { nombre -> huecosCamaras[nombre]?.takeIf { it in 0..5 } }
+        hub.alAsignarHueco = { nombre, huecoSlot ->
+            if (nombre.isNotBlank()) {
+                huecosCamaras[nombre] = huecoSlot
+                guardarHuecosCamaras()
+            }
+        }
+    }
+
+    private fun guardarHuecosCamaras() {
+        runCatching {
+            val o = org.json.JSONObject()
+            huecosCamaras.forEach { (k, v) -> o.put(k, v) }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(CLAVE_HUECOS_CAMARAS, o.toString()).commit()
+        }
+    }
+
+    /** Se llama al intercambiar huecos: actualiza la relación nombre → hueco de lo conectado. */
+    private fun recordarHuecosCamaras() {
+        hub.all().forEach { s -> if (s.name.isNotBlank()) huecosCamaras[s.name] = s.slot }
+        guardarHuecosCamaras()
     }
 
     /** @JS-OVERLAY-BIBLIOTECA: soltar un chip (overlay o texto) en el monitor lo agrega a la escena. */
@@ -7885,7 +7933,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     visible = item.visible,
                     zoom = item.zoom,
                     panX = item.panX,
-                    panY = item.panY
+                    panY = item.panY,
+                    // @JS-ORDEN / @JS-RECORTE
+                    orden = b.canvas.scene.items.indexOf(item),
+                    recorte = listOf(item.crop.left, item.crop.top, item.crop.right, item.crop.bottom)
                 )
             )
         }
@@ -7902,7 +7953,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                         ancho = item.rect.width(),
                         alto = item.rect.height(),
                         visible = item.visible,
-                        opacidad = item.opacity
+                        opacidad = item.opacity,
+                        // @JS-ORDEN / @JS-RECORTE
+                        orden = b.canvas.scene.items.indexOf(item),
+                        recorte = listOf(item.crop.left, item.crop.top, item.crop.right, item.crop.bottom)
                     )
                 )
             }
@@ -7923,7 +7977,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     ancho = item.rect.width(),
                     alto = item.rect.height(),
                     visible = item.visible,
-                    opacidad = item.opacity
+                    opacidad = item.opacity,
+                    // @JS-ORDEN / @JS-RECORTE
+                    orden = b.canvas.scene.items.indexOf(item),
+                    recorte = listOf(item.crop.left, item.crop.top, item.crop.right, item.crop.bottom)
                 )
             )
         }
@@ -9700,6 +9757,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     color = item.color
                     vineta = item.vineta
                     poster = item.poster
+                    // @JS-RECORTE
+                    crop.set(item.crop)
                 }
 
                 is TextoItem -> TextoItem(
@@ -9709,6 +9768,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     rect.set(item.rect)
                     visible = item.visible
                     opacity = item.opacity
+                    // @JS-RECORTE
+                    crop.set(item.crop)
                 }
 
                 is ImageItem -> ImageItem(nueva.nextId(), item.bitmap, item.label, item.uri).apply {
@@ -9716,6 +9777,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     visible = item.visible
                     opacity = item.opacity
                     radiusDp = item.radiusDp
+                    // @JS-RECORTE
+                    crop.set(item.crop)
                 }
 
                 is MediaItem -> null // el video se reproduce en la escena donde está, no se copia
@@ -10170,7 +10233,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     visible = item.visible,
                     zoom = item.zoom,
                     panX = item.panX,
-                    panY = item.panY
+                    panY = item.panY,
+                    // @JS-ORDEN / @JS-RECORTE
+                    orden = escena.items.indexOf(item),
+                    recorte = listOf(item.crop.left, item.crop.top, item.crop.right, item.crop.bottom)
                 )
             )
         }
@@ -10187,7 +10253,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                         ancho = item.rect.width(),
                         alto = item.rect.height(),
                         visible = item.visible,
-                        opacidad = item.opacity
+                        opacidad = item.opacity,
+                        // @JS-ORDEN / @JS-RECORTE
+                        orden = escena.items.indexOf(item),
+                        recorte = listOf(item.crop.left, item.crop.top, item.crop.right, item.crop.bottom)
                     )
                 )
             }
@@ -10206,7 +10275,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                     ancho = item.rect.width(),
                     alto = item.rect.height(),
                     visible = item.visible,
-                    opacidad = item.opacity
+                    opacidad = item.opacity,
+                    // @JS-ORDEN / @JS-RECORTE
+                    orden = escena.items.indexOf(item),
+                    recorte = listOf(item.crop.left, item.crop.top, item.crop.right, item.crop.bottom)
                 )
             )
         }
@@ -10220,6 +10292,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // Solo se usa para escenas de Gaming (plantillas con escenas y la sesión guardada): el
         // tope tiene que ser 6 ANTES de agregar las cámaras, o las de más de 2 se pierden al leer.
         escena.maxCams = 6
+        // @JS-ORDEN: se guarda el lugar de cada item para volver a apilarlos igual que antes.
+        val ordenes = HashMap<Long, Int>()
         guardada.camaras.forEach { c ->
             val item = escena.addCam(c.slot) ?: return@forEach
             item.rect.set(c.x, c.y, c.x + c.ancho, c.y + c.alto)
@@ -10227,6 +10301,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             item.zoom = c.zoom
             item.panX = c.panX
             item.panY = c.panY
+            // @JS-RECORTE
+            aplicarRecorte(item, c.recorte)
+            if (c.orden >= 0) ordenes[item.id] = c.orden
         }
         guardada.imagenes.forEach { i ->
             runCatching {
@@ -10235,6 +10312,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 val item = escena.addImage(bitmap, i.nombre, i.uri, rect)
                 item.visible = i.visible
                 item.opacity = i.opacidad
+                // @JS-RECORTE
+                aplicarRecorte(item, i.recorte)
+                if (i.orden >= 0) ordenes[item.id] = i.orden
             }
         }
         guardada.textos.forEach { t ->
@@ -10255,10 +10335,35 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 item.rect.set(t.x, t.y, t.x + t.ancho, t.y + t.alto)
                 item.visible = t.visible
                 item.opacity = t.opacidad
+                // @JS-RECORTE
+                aplicarRecorte(item, t.recorte)
+                if (t.orden >= 0) ordenes[item.id] = t.orden
                 escena.agregar(item)
             }
         }
+        // Reacomodar según el orden guardado (archivo viejo sin orden: se queda como estaba).
+        if (ordenes.isNotEmpty()) {
+            val actuales = escena.items.toList()
+            val acomodados = actuales.sortedWith(
+                compareBy<CanvasItem>(
+                    { ordenes[it.id] ?: Int.MAX_VALUE },
+                    { actuales.indexOf(it) }
+                )
+            )
+            escena.items.clear()
+            escena.items.addAll(acomodados)
+        }
         return escena
+    }
+
+    /** @JS-RECORTE: aplica la zona guardada (l, t, r, b) si viene completa y es válida. */
+    private fun aplicarRecorte(item: CanvasItem, recorte: List<Float>) {
+        if (recorte.size < 4) return
+        val l = recorte[0].coerceIn(0f, 0.95f)
+        val t = recorte[1].coerceIn(0f, 0.95f)
+        val r = recorte[2].coerceIn(l + 0.05f, 1f)
+        val b = recorte[3].coerceIn(t + 0.05f, 1f)
+        item.crop.set(l, t, r, b)
     }
 
     // ================================================================ Escenas del Modo Gaming
@@ -10686,8 +10791,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
     private fun dialogoCapa() {
         val escena = b.canvas.scene
         val item = escena.selectedId?.let { id -> escena.items.firstOrNull { it.id == id } }
-        if (item !is TextoItem && item !is ImageItem) {
-            toast("Toca primero un texto o una imagen en el monitor")
+        if (item == null) {
+            toast("Toca primero un elemento en el monitor")
             return
         }
         val columna = LinearLayout(this).apply {
@@ -10712,6 +10817,14 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             setBackgroundResource(R.drawable.bg_chip)
             setOnClickListener { accion() }
         }
+
+        // 0) Recorte del contenido (@JS-RECORTE): sirve para cámaras, overlays, textos y medios.
+        columna.addView(
+            botonCapa("✂  Recortar…") { dialogoRecorte(item) },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         // 1) Orden de las capas.
         val filaOrden = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -10766,6 +10879,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
 
         // 3) Modo de fusión, como **lista dentro de la ventana** (no desplegable): así se ve de un
         // golpe cuál está activo y se cambia con un toque (Jorge, 13/12/2026).
+        // Las cámaras y los medios no usan fusión: esto solo va para imágenes y textos.
+        if (item is ImageItem) {
         columna.addView(rotuloCapa("MODO DE FUSIÓN"))
         val grupo = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         modosFusion.forEachIndexed { indice, nombre ->
@@ -10786,6 +10901,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             b.canvas.requestRender()
         }
         columna.addView(grupo)
+        }
 
         cuadroALaIzquierda(
             AlertDialog.Builder(this)
@@ -10796,6 +10912,98 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             alContenido = true,
             anchoDp = 320
         )
+    }
+
+    /**
+     * @JS-RECORTE (15/12/2026): recorta la fuente de cualquier elemento del lienzo por sus cuatro
+     * orillas (cámaras, overlays, textos y medios). Se ve en vivo en el monitor y se guarda con
+     * la escena / plantilla.
+     */
+    private fun dialogoRecorte(item: CanvasItem) {
+        // Márgenes que se quitan de cada lado (0..0.48 de la fuente).
+        var mL = item.crop.left.coerceIn(0f, 0.48f)
+        var mR = (1f - item.crop.right).coerceIn(0f, 0.48f)
+        var mT = item.crop.top.coerceIn(0f, 0.48f)
+        var mB = (1f - item.crop.bottom).coerceIn(0f, 0.48f)
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20.dp, 6.dp, 20.dp, 6.dp)
+        }
+        fun aplicar() {
+            val l = mL.coerceIn(0f, 0.48f)
+            val r = mR.coerceIn(0f, 0.48f).coerceAtMost(0.9f - l)
+            val t = mT.coerceIn(0f, 0.48f)
+            val ab = mB.coerceIn(0f, 0.48f).coerceAtMost(0.9f - t)
+            item.crop.set(l, t, 1f - r, 1f - ab)
+            b.canvas.scene.touch()
+            b.canvas.requestRender()
+            if (modoGaming) {
+                programarGuardadoSesion()
+                programarMiniaturaEscena(800)
+            }
+        }
+        fun barra(nombre: String, valor: () -> Float, fijar: (Float) -> Unit) {
+            val fila = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            fila.addView(TextView(this).apply {
+                text = nombre
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_secondary))
+                width = 72.dp
+            })
+            val pct = TextView(this).apply {
+                text = "${(valor() * 100).roundToInt()} %"
+                textSize = 12f
+                gravity = Gravity.END
+                setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.accent))
+                width = 44.dp
+            }
+            val sb = android.widget.SeekBar(this).apply {
+                max = 48
+                progress = (valor() * 100).roundToInt().coerceIn(0, 48)
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                        fijar(p / 100f)
+                        pct.text = "$p %"
+                        aplicar()
+                    }
+
+                    override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(s: android.widget.SeekBar?) {}
+                })
+            }
+            fila.addView(sb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            fila.addView(pct)
+            caja.addView(fila)
+        }
+        barra("Izquierda", { mL }) { v -> mL = v.coerceIn(0f, 0.9f - mR) }
+        barra("Derecha", { mR }) { v -> mR = v.coerceIn(0f, 0.9f - mL) }
+        barra("Arriba", { mT }) { v -> mT = v.coerceIn(0f, 0.9f - mB) }
+        barra("Abajo", { mB }) { v -> mB = v.coerceIn(0f, 0.9f - mT) }
+        caja.addView(TextView(this).apply {
+            text = "Quita margen de cada orilla; lo que queda se ve más grande en el mismo recuadro."
+            textSize = 10.5f
+            setTextColor(ContextCompat.getColor(this@StudioActivity, R.color.text_dim))
+            setPadding(0, 8.dp, 0, 2.dp)
+        })
+        val dialogo = AlertDialog.Builder(this)
+            .setTitle("Recortar")
+            .setView(caja)
+            .setPositiveButton("Listo", null)
+            .setNeutralButton("Quitar recorte") { _, _ ->
+                item.crop.set(0f, 0f, 1f, 1f)
+                b.canvas.scene.touch()
+                b.canvas.requestRender()
+                if (modoGaming) {
+                    programarGuardadoSesion()
+                    programarMiniaturaEscena(800)
+                }
+            }
+            .create()
+        dialogo.show()
+        cuadroALaIzquierda(dialogo, alContenido = true, anchoDp = 340)
     }
 
     /** Quita de la escena lo que esté seleccionado en el monitor (cámara, texto, overlay o medio). */
@@ -14198,6 +14406,8 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         private const val CLAVE_MEDIOS = "medios_recientes"
         /** @JS-OVERLAY-BIBLIOTECA: lista de overlays de imagen guardados (uri + nombre). */
         private const val CLAVE_OVERLAYS = "overlays_biblioteca"
+        /** @JS-HUECOS-PERSISTENTES: relación nombre del aparato → hueco (JSON). */
+        private const val CLAVE_HUECOS_CAMARAS = "huecos_camaras"
 
         /** La mesa del Modo Pokémon pide 1080p aparte del resto de las cámaras. */
         private const val CLAVE_MESA_1080 = "mesa_1080"

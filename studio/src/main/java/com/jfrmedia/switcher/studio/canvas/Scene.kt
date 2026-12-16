@@ -23,6 +23,13 @@ sealed class CanvasItem(val id: Long) {
      */
     @Volatile var fusion: Int = 0
 
+    /**
+     * @JS-RECORTE (15/12/2026): zona visible de la fuente dentro del recuadro, en coordenadas
+     * normalizadas de la fuente (0..1, origen arriba-izquierda). (0,0,1,1) = sin recorte.
+     * Sirve para cámaras, overlays, textos y medios.
+     */
+    val crop = RectF(0f, 0f, 1f, 1f)
+
     val width: Float get() = rect.width()
     val height: Float get() = rect.height()
 }

@@ -101,7 +101,10 @@ float sdRound(vec2 p, vec2 b, float r) {
 }
 
 void main() {
-    vec2 uv = uUvOff + rotUv(vQ) * uUvScale;
+    // @JS-RECORTE: el "recorte" (cover, zoom, recorte del usuario) se calcula en coordenadas de la
+    // fuente ya orientada (como la ve el usuario) y DESPUÉS se gira a coordenadas de textura.
+    vec2 s = uUvOff + vQ * uUvScale;
+    vec2 uv = rotUv(s);
     uv = clamp(uv, uTexel, vec2(1.0) - uTexel);
     if (uMirror > 0.5) uv.x = 1.0 - uv.x;
     // Sin voltear Y: al subir el plano I420, la fila 0 del cuadro queda en v=0 (arriba).
@@ -142,6 +145,7 @@ uniform sampler2D uTex;
 uniform float uOpacity;
 uniform float uRadius;
 uniform vec2 uHalfPx;
+uniform vec4 uCrop;
 
 float sdRound(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
@@ -149,7 +153,10 @@ float sdRound(vec2 p, vec2 b, float r) {
 }
 
 void main() {
-    vec4 c = texture2D(uTex, vQ);
+    // @JS-RECORTE: uCrop = (x, y, ancho, alto) de la zona visible de la imagen (0..1, origen
+    // arriba-izquierda). Sin recorte vale (0,0,1,1).
+    vec2 uv = uCrop.xy + vQ * uCrop.zw;
+    vec4 c = texture2D(uTex, uv);
     vec2 p = (vQ - 0.5) * 2.0 * uHalfPx;
     float d = sdRound(p, uHalfPx, uRadius);
     float a = 1.0 - smoothstep(-1.5, 0.0, d);
@@ -265,8 +272,20 @@ class RgbaProgram {
     private val uOpacity = GLES20.glGetUniformLocation(id, "uOpacity")
     private val uRadius = GLES20.glGetUniformLocation(id, "uRadius")
     private val uHalfPx = GLES20.glGetUniformLocation(id, "uHalfPx")
+    private val uCrop = GLES20.glGetUniformLocation(id, "uCrop")
 
-    fun draw(mvp: FloatArray, textureId: Int, opacity: Float, radiusPx: Float, halfW: Float, halfH: Float) {
+    fun draw(
+        mvp: FloatArray,
+        textureId: Int,
+        opacity: Float,
+        radiusPx: Float,
+        halfW: Float,
+        halfH: Float,
+        cropX: Float = 0f,
+        cropY: Float = 0f,
+        cropW: Float = 1f,
+        cropH: Float = 1f
+    ) {
         GLES20.glUseProgram(id)
         GLES20.glEnableVertexAttribArray(aQuad)
         Gl.quad.position(0)
@@ -278,6 +297,8 @@ class RgbaProgram {
         GLES20.glUniform1f(uOpacity, opacity)
         GLES20.glUniform1f(uRadius, radiusPx)
         GLES20.glUniform2f(uHalfPx, halfW, halfH)
+        // @JS-RECORTE
+        GLES20.glUniform4f(uCrop, cropX, cropY, cropW, cropH)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(aQuad)
     }

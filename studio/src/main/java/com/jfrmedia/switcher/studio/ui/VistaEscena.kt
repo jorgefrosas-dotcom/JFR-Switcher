@@ -37,9 +37,11 @@ class VistaEscena(context: Context) : View(context) {
         isAntiAlias = true
     }
     private val img = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    // @JS-HUECOS-COLOR: mismo orden que en el monitor: Cámara 1 azul, 2 rojo, 3 verde,
+    // 4 amarillo, 5 morado, 6 cian y Tablet gris.
     private val colores = intArrayOf(
-        0xFF2E6BD6.toInt(), 0xFF1C9A6B.toInt(), 0xFFB86B1C.toInt(),
-        0xFF8E44AD.toInt(), 0xFFB23A48.toInt(), 0xFF2C8C9A.toInt()
+        0xFF2970F5.toInt(), 0xFFE63D38.toInt(), 0xFF29C25C.toInt(),
+        0xFFF2C21F.toInt(), 0xFFA352EB.toInt(), 0xFF1FC2D1.toInt(), 0xFFB3B8C2.toInt()
     )
     private val r = RectF()
 

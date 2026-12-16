@@ -103,10 +103,12 @@ class CameraSession(
         if (esPantalla && !name.contains("pantalla", ignoreCase = true)) {
             name = "$name · pantalla"
         }
+        // @JS-HUECOS-PERSISTENTES: si este aparato ya tenía hueco guardado y está libre, vuelve ahí.
+        val huecoFinal = hub.reasignarPorNombre(this, name)
         changed()
 
         val welcome = Msg.builder(Proto.WELCOME)
-            .put(Proto.K_INDEX, slot + 1)
+            .put(Proto.K_INDEX, huecoFinal + 1)
             .put(Proto.K_VERSION, Proto.VERSION)
             .put(Proto.K_NAME, Net.deviceLabel())
             // Puerto del canal de audio del juego (0 = esta tablet no lo tiene abierto).

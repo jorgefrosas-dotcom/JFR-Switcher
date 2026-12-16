@@ -78,7 +78,12 @@ class CompositorView @JvmOverloads constructor(
 
     private val bridges = arrayOfNulls<FrameBridge>(8)
     private val textures = arrayOfNulls<SourceTexture>(8)
-    private val imageTextures = HashMap<Long, ImageTexture>()
+    /**
+     * @JS-TEXTURAS (15/12/2026): antes se guardaban por **id del item**, pero cada escena reinicia
+     * sus ids en 1: al cambiar de escena (o al restaurar) un overlay reutilizaba la textura de otro
+     * con el mismo id y se veía la imagen equivocada. Ahora van por identidad del bitmap.
+     */
+    private val imageTextures = java.util.IdentityHashMap<android.graphics.Bitmap, ImageTexture>()
 
     private var yuv: YuvProgram? = null
     private var rgba: RgbaProgram? = null
@@ -667,11 +672,19 @@ class CompositorView @JvmOverloads constructor(
         }
         val alpha = item.opacity * (if (item === animItem) animAlpha else 1f)
 
-        val srcAspect = if (tex.rotation % 180 == 0) {
+        // @JS-RECORTE (15/12/2026): el recorte del usuario (item.crop) se combina con el
+        // encaje/zoom/pan. Todo se calcula en coordenadas de la fuente ya orientada (como la ve el
+        // usuario) y el shader lo gira a coordenadas de textura al final.
+        val rec = item.crop
+        val recW = rec.width().coerceIn(0.05f, 1f)
+        val recH = rec.height().coerceIn(0.05f, 1f)
+        val srcAspectBase = if (tex.rotation % 180 == 0) {
             tex.texW.toFloat() / tex.texH.toFloat()
         } else {
             tex.texH.toFloat() / tex.texW.toFloat()
         }
+        // Relación de aspecto de lo que queda después del recorte: es la que manda para encajar.
+        val srcAspect = srcAspectBase * (recW / recH)
         val itemAspect = (r.width() * scene.aspect) / r.height()
 
         // Recuadro donde se dibuja el video: el de adentro del marco o uno más chico si se encaja.
@@ -695,6 +708,7 @@ class CompositorView @JvmOverloads constructor(
         }
         Mvp.forRect(mvp, izq, arr, der, aba)
 
+        // Ventana visible dentro del recorte (0..1): 1 = todo el recorte.
         var sx = 1f
         var sy = 1f
         var ox = 0f
@@ -718,22 +732,17 @@ class CompositorView @JvmOverloads constructor(
                 oy = (slackY / 2f * (1f + item.panY)).coerceIn(0f, slackY)
             }
         }
-        // El shader aplica el recorte DESPUÉS del giro, así que en cuadros de 90/270
-        // hay que intercambiar los ejes: si no, la imagen se aplasta en vez de recortarse.
-        if (tex.rotation % 180 != 0) {
-            val s = sx
-            sx = sy
-            sy = s
-            val o = ox
-            ox = oy
-            oy = o
-        }
+        // Llevar la ventana (relativa al recorte) a coordenadas de la fuente completa.
+        val uvX = rec.left + ox * recW
+        val uvY = rec.top + oy * recH
+        val uvW = sx * recW
+        val uvH = sy * recH
 
         yuv?.draw(
             texture = tex,
             mvp = mvp,
-            uvOffX = ox, uvOffY = oy,
-            uvScaleX = sx, uvScaleY = sy,
+            uvOffX = uvX, uvOffY = uvY,
+            uvScaleX = uvW, uvScaleY = uvH,
             mirror = false,
             opacity = alpha,
             radiusPx = radioPx,
@@ -881,28 +890,40 @@ class CompositorView @JvmOverloads constructor(
         val r = rectPara(item)
         Mvp.forRect(mvp, r.left, r.top, r.right, r.bottom)
         // Encuadre: se estira el cuadro al rectángulo del item (cover por transformación
-        // de la matriz de la SurfaceTexture).
+        // de la matriz de la SurfaceTexture). @JS-RECORTE: primero el recorte del usuario y
+        // adentro el cover que sobra.
+        val rec = item.crop
+        val recW = rec.width().coerceIn(0.05f, 1f)
+        val recH = rec.height().coerceIn(0.05f, 1f)
+        val srcAspectC = srcAspect * (recW / recH)
         val dstAspect = (r.width() * scene.aspect) / r.height()
-        val sx: Float
-        val sy: Float
-        if (srcAspect > dstAspect) {
-            sx = dstAspect / srcAspect
-            sy = 1f
+        val sxL: Float
+        val syL: Float
+        if (srcAspectC > dstAspect) {
+            sxL = dstAspect / srcAspectC
+            syL = 1f
         } else {
-            sx = 1f
-            sy = srcAspect / dstAspect
+            sxL = 1f
+            syL = srcAspectC / dstAspect
         }
+        val oxL = (1f - sxL) / 2f
+        val oyL = (1f - syL) / 2f
+        // Ventana final en la textura (base de la SurfaceTexture: Y hacia arriba).
+        val sxEff = sxL * recW
+        val syEff = syL * recH
+        val oxEff = rec.left + oxL * recW
+        val oyEff = (1f - rec.bottom) + oyL * recH
         val m = FloatArray(16)
         android.opengl.Matrix.setIdentityM(m, 0)
-        android.opengl.Matrix.scaleM(m, 0, sx, sy, 1f)
-        android.opengl.Matrix.translateM(m, 0, (1f - sx) / 2f / sx, (1f - sy) / 2f / sy, 0f)
+        android.opengl.Matrix.scaleM(m, 0, sxEff, syEff, 1f)
+        android.opengl.Matrix.translateM(m, 0, oxEff / sxEff, oyEff / syEff, 0f)
         val combinada = FloatArray(16)
         android.opengl.Matrix.multiplyMM(combinada, 0, videoMatriz, 0, m, 0)
         oes?.draw(mvp, videoTexId, combinada, item.opacity * (if (item === animItem) animAlpha else 1f))
     }
 
     private fun drawImage(item: ImageItem, outW: Int, outH: Int) {
-        val tex = imageTextures.getOrPut(item.id) { ImageTexture(item.bitmap) }
+        val tex = imageTextures.getOrPut(item.bitmap) { ImageTexture(item.bitmap) }
         if (!tex.ensure()) return
         var r = rectPara(item)
         var alpha = item.opacity * (if (item === animItem) animAlpha else 1f)
@@ -953,24 +974,98 @@ class CompositorView @JvmOverloads constructor(
             opacity = alpha,
             radiusPx = item.radiusDp * density * (outH / 1080f).coerceAtLeast(0.35f),
             halfW = r.width() * outW / 2f,
-            halfH = r.height() * outH / 2f
+            halfH = r.height() * outH / 2f,
+            // @JS-RECORTE: zona visible de la imagen/texto (0..1, origen arriba-izquierda).
+            cropX = item.crop.left,
+            cropY = item.crop.top,
+            cropW = item.crop.width().coerceIn(0.02f, 1f),
+            cropH = item.crop.height().coerceIn(0.02f, 1f)
         )
         if (fusion != 0) {
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         }
     }
 
+    /**
+     * @JS-HUECOS-COLOR (15/12/2026): color propio de cada hueco de cámara para poder armar la
+     * escena sin los celulares conectados: Cámara 1 azul, 2 rojo, 3 verde, 4 amarillo,
+     * 5 morado, 6 cian; la de la tablet (hueco 7) gris.
+     */
+    private val coloresHueco = arrayOf(
+        floatArrayOf(0.16f, 0.44f, 0.96f),
+        floatArrayOf(0.90f, 0.24f, 0.22f),
+        floatArrayOf(0.16f, 0.76f, 0.36f),
+        floatArrayOf(0.95f, 0.76f, 0.12f),
+        floatArrayOf(0.64f, 0.32f, 0.92f),
+        floatArrayOf(0.12f, 0.76f, 0.82f),
+        floatArrayOf(0.70f, 0.72f, 0.76f)
+    )
+
+    private fun colorHueco(slot: Int): FloatArray =
+        coloresHueco.getOrElse(slot) { floatArrayOf(0.22f, 0.24f, 0.28f) }
+
+    /** Etiqueta dibujada ("Cámara N") para los huecos sin señal. */
+    private val etiquetasHueco = HashMap<Int, ImageTexture>()
+
+    private fun etiquetaHueco(slot: Int): ImageTexture? {
+        etiquetasHueco[slot]?.let { return it }
+        val texto = if (slot == 6) "Tablet" else "Cámara ${slot + 1}"
+        val bmp = runCatching {
+            val ancho = 640
+            val alto = 180
+            val b = android.graphics.Bitmap.createBitmap(
+                ancho, alto, android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val c = android.graphics.Canvas(b)
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = 86f
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.create(
+                    android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD
+                )
+                setShadowLayer(8f, 0f, 4f, 0x99000000.toInt())
+            }
+            val fm = p.fontMetrics
+            c.drawText(texto, ancho / 2f, alto / 2f - (fm.ascent + fm.descent) / 2f, p)
+            b
+        }.getOrNull() ?: return null
+        val t = ImageTexture(bmp)
+        etiquetasHueco[slot] = t
+        return t
+    }
+
     private fun drawEmpty(item: CamItem, outW: Int, outH: Int, radioPx: Float = 0f, r: RectF = item.rect) {
         Mvp.forRect(mvp, r.left, r.top, r.right, r.bottom)
-        // Opaco: así no deja ver el color del marco por dentro (el marco ya es el borde).
-        solid?.draw(
-            mvp, 0.105f, 0.115f, 0.14f, 1f,
-            radioPx, r.width() * outW / 2f, r.height() * outH / 2f
-        )
-        // Con marco propio no hace falta la orilla de 1.5 px (y sus esquinas rectas se notaban).
-        if (item.marcoColor == 0) {
-            drawBorder(r, outW, outH, 0.22f, 0.24f, 0.28f, 1f, 1.5f)
+        // @JS-HUECOS-COLOR: fondo del color del hueco (así se distingue cada espacio asignado).
+        val col = colorHueco(item.slot)
+        val halfW = r.width() * outW / 2f
+        val halfH = r.height() * outH / 2f
+        solid?.draw(mvp, col[0], col[1], col[2], 1f, radioPx, halfW, halfH)
+        // Borde claro: marca el límite del recuadro asignado.
+        drawBorder(r, outW, outH, 1f, 1f, 1f, 0.9f, 2f)
+        // Nombre del hueco en el centro ("Cámara 3").
+        val etq = etiquetaHueco(item.slot) ?: return
+        if (!etq.ensure()) return
+        val rel = etq.bitmap.width.toFloat() / etq.bitmap.height.coerceAtLeast(1)
+        var hE = r.height() * 0.20f
+        // Relación de aspecto en coordenadas normalizadas: ancho/alto = rel / aspecto del lienzo.
+        var wE = hE * rel / scene.aspect
+        if (wE > r.width() * 0.72f) {
+            wE = r.width() * 0.72f
+            hE = wE * scene.aspect / rel
         }
+        val cx = r.centerX()
+        val cy = r.centerY()
+        Mvp.forRect(mvp, cx - wE / 2f, cy - hE / 2f, cx + wE / 2f, cy + hE / 2f)
+        rgba?.draw(
+            mvp = mvp,
+            textureId = etq.id,
+            opacity = 1f,
+            radiusPx = 0f,
+            halfW = wE * outW / 2f,
+            halfH = hE * outH / 2f
+        )
     }
 
     private fun drawOutline(item: CanvasItem, outW: Int, outH: Int) {
@@ -1185,6 +1280,7 @@ class CompositorView @JvmOverloads constructor(
             textures.forEach { it?.release() }
         }
         runCatching { imageTextures.values.forEach { it.release() } }
+        runCatching { etiquetasHueco.values.forEach { it.release() } }
         runCatching { yuv?.release() }
         runCatching { rgba?.release() }
         runCatching { solid?.release() }
