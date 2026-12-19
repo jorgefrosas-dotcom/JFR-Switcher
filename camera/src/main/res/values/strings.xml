@@ -33,10 +33,13 @@
     <string name="linterna">Linterna</string>
     <string name="calidad">Calidad</string>
     <string name="calidad_con_preset">Calidad %1$s</string>
+    <string name="calidad_con_preset_completa">Envío %1$s · Rec %2$s</string>
     <string name="calidad_titulo">Calidad de video</string>
     <string name="cancelar">Cancelar</string>
     <string name="en_vivo">En vivo</string>
     <string name="sin_senal">Sin señal</string>
+    <string name="respaldo_chip">● REC</string>
+    <string name="respaldo_grabando">Grabando respaldo</string>
 
     <!-- Instrucciones y permisos -->
     <string name="instrucciones">1. En la tablet abre JFR Switcher Multicam.\n2. Toca QR y apunta al código (o escribe la IP).\n3. Toca Conectar.</string>

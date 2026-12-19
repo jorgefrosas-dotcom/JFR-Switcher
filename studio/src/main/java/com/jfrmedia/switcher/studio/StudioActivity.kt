@@ -1326,7 +1326,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             } else if (session == null) {
                 tile.clearSession()
             } else {
-                tile.refreshInfo(session)
+                tile.refreshInfo(session, hub.grabandoLocal)
                 // En Modo Gaming un mismo celular puede mandar cámara y pantalla: la marca dice
                 // cuál es cuál de un vistazo.
                 tile.marcarPantalla(session.esPantalla)
@@ -3432,6 +3432,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         // En Gaming la escena se compone sobre el monitor de programa: se bloquea mientras hay sesión.
         actualizarEdicionGaming()
         actualizarRitmoMedidores()
+        actualizarRespaldoCamaras()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -3455,6 +3456,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         }
         actualizarEdicionGaming()
         actualizarRitmoMedidores()
+        actualizarRespaldoCamaras()
         avaliarDisenoTrasSesion()
     }
 
@@ -3466,6 +3468,20 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         hub.rotacionBloqueada = bloqueado
         hub.all().forEach { runCatching { it.enviarBloqueoRotacion() } }
         L.i("studio", if (bloqueado) "rotación de cámaras bloqueada" else "rotación de cámaras libre")
+    }
+
+    /**
+     * Respaldo local en las cámaras: mientras el switcher **graba** (solo grabar o grabar y
+     * transmitir), cada celular guarda además su propio MP4. Se avisa al empezar y al detener.
+     * Al transmitir sin grabar no se pide respaldo.
+     */
+    private fun actualizarRespaldoCamaras() {
+        val grabando = recorder.isRecording || emisor.grabando
+        if (hub.grabandoLocal == grabando) return
+        hub.grabandoLocal = grabando
+        hub.all().forEach { runCatching { it.enviarGrabacionLocal() } }
+        L.i("studio", "respaldo local en cámaras: ${if (grabando) "activado" else "detenido"}")
+        refreshUi()
     }
 
     /**
@@ -3500,6 +3516,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             if (grabarConEmisor()) {
                 recStartMs = SystemClock.elapsedRealtime()
                 b.liveDot.setBackgroundResource(R.drawable.bg_dot_red)
+                actualizarRespaldoCamaras()
             }
             return
         }
@@ -6211,6 +6228,9 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
                 }
                 actualizarBotonSesion()
                 actualizarCandadoOrientacion()
+                // La grabación del directo (emisor) pudo empezar o terminar sola: el respaldo
+                // local de las cámaras sigue el estado real.
+                actualizarRespaldoCamaras()
             }
         }
     }
@@ -6231,7 +6251,10 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
         archivoEmision = archivo
         publicarEmision = false
         emisor.alCerrarGrabacion = { ruta ->
-            runOnUiThread { publicarGrabacionDelDirecto(java.io.File(ruta)) }
+            runOnUiThread {
+                publicarGrabacionDelDirecto(java.io.File(ruta))
+                actualizarRespaldoCamaras()
+            }
         }
         val ok = emisor.grabar(archivo.absolutePath)
         if (ok) toast("Grabando en $nombre") else {
@@ -6402,6 +6425,7 @@ class StudioActivity : AppCompatActivity(), CompositorView.Listener {
             vistaAlAire().endRecordingOutput()
             vistaAlAire().salidaInvertida = false
             b.liveDot.setBackgroundResource(R.drawable.bg_dot_gray)
+            actualizarRespaldoCamaras()
             return
         }
         ventanasRedFloja = 0

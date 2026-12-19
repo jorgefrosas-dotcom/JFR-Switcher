@@ -7,6 +7,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.jfrmedia.switcher.core.media.SdpMunger
 import com.jfrmedia.switcher.core.media.VideoPreset
 import com.jfrmedia.switcher.core.media.VideoPresets
@@ -35,6 +36,7 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoEncoderFactory
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import org.webrtc.VideoSource
@@ -57,7 +59,12 @@ enum class EstadoEnlace {
  * como por los comandos que manda la tablet, y siempre se reflejan en la UI.
  */
 data class AjustesCamara(
-    val preset: VideoPreset = VideoPresets.default,
+    /** Calidad de transmisión **efectiva** (pedido del switcher, limitado por [transMax]). */
+    val preset: VideoPreset = VideoPresets.FULL,
+    /** Calidad de grabación local de respaldo (1080p o 4K; nunca menos de 1080p). */
+    val grabacion: VideoPreset = VideoPresets.GRAB_1080,
+    /** Tope de transmisión elegido en la cámara (480 / 720 / 1080). */
+    val transMax: VideoPreset = VideoPresets.FULL,
     val cara: String = "back", // back | front
     val linterna: Boolean = false,
     val espejo: Boolean = false
@@ -93,12 +100,45 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
 
         /** El switcher avisa si esta cámara está o no en el visor (al aire). */
         fun onAlAire(enAire: Boolean)
+
+        /**
+         * Respaldo local: la cámara está grabando su propio MP4 porque el switcher está grabando.
+         * [archivo] trae el nombre cuando se abre o se cierra; [detalle] explica un fallo o el fin.
+         */
+        fun onRespaldo(activo: Boolean, archivo: String?, detalle: String)
     }
 
     private val app: Context = contexto.applicationContext
     private val hiloPrincipal = Handler(Looper.getMainLooper())
     private val hiloRed = Executors.newSingleThreadExecutor { tarea ->
         Thread(tarea, "jfr-cam-red").apply { isDaemon = true }
+    }
+
+    // ---- Respaldo local (lo pide el switcher al grabar) ----
+    /** Fábrica de codificadores de video: la misma que usa WebRTC para el envío. */
+    private var fabricaVideo: VideoEncoderFactory? = null
+
+    /** Graba el MP4 de respaldo en el celular, con su propio codificador. */
+    private val grabador = GrabadorLocal(app) { fabricaVideo }
+
+    /** Último motivo de fallo del respaldo (viaja en el estado hacia el switcher). */
+    private var errorRespaldo = ""
+
+    /** Nombre del archivo de respaldo abierto o recién cerrado (informa al switcher). */
+    private var archivoRespaldo = ""
+
+    /** true entre que el switcher pide grabar el respaldo y que se detiene o falla. */
+    val respaldoActivo: Boolean
+        get() = grabador.activa
+
+    /** Momento en que se perdió el switcher con el respaldo grabando (0 = hay enlace). */
+    @Volatile
+    private var marcaPerdidaRespaldo = 0L
+
+    init {
+        grabador.alCambiar = { _, archivo, error ->
+            hiloPrincipal.post { avisoRespaldo(archivo, error) }
+        }
     }
 
     // ---- Estado visible ----
@@ -110,6 +150,13 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
 
     var ajustes: AjustesCamara = AjustesCamara()
         private set
+
+    /** Lo último que pidió el switcher para la transmisión (antes del tope de la cámara). */
+    private var pedidoTransmision: VideoPreset = VideoPresets.FULL
+
+    /** Formato con el que está abierta la captura de la cámara (para saber si hay que cambiarlo). */
+    private var formatoCapturaAncho = 0
+    private var formatoCapturaAlto = 0
 
     // ---- Canal con la tablet ----
     private var socket: FramedSocket? = null
@@ -241,8 +288,16 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
                 L.w(TAG, "fallo al conectar: $detalle")
                 hiloPrincipal.post {
                     if (estado == EstadoEnlace.CONECTANDO) {
-                        fallar("No se pudo conectar a $ip:$puerto — $detalle")
-                        programarReconexion()
+                        if (grabador.activa) {
+                            // Con el respaldo grabando, un intento fallido NO puede tirar la
+                            // captura: solo se informa y se vuelve a intentar.
+                            cambiarEstado(EstadoEnlace.ERROR, "Sin switcher · grabando respaldo")
+                            programarReconexion()
+                            armarVigilanciaRespaldo()
+                        } else {
+                            fallar("No se pudo conectar a $ip:$puerto — $detalle")
+                            programarReconexion()
+                        }
                     }
                 }
             }
@@ -254,6 +309,9 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
         val habiaCanal = estado == EstadoEnlace.CONECTANDO || estado == EstadoEnlace.CONECTADA
         cortePorUsuario = true
         cancelarReconexion()
+        cancelarVigilanciaRespaldo()
+        // Si el usuario desconecta desde el celular, también se detiene el respaldo local.
+        if (grabador.activa) grabador.detener("desconexión manual")
         runCatching { socket?.send(Msg.builder(Proto.BYE).build()) }
         cerrarCanal()
         if (habiaCanal) cambiarEstado(EstadoEnlace.SIN_CONECTAR, motivo.orEmpty())
@@ -261,13 +319,13 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
 
     /**
      * Si el enlace se cayó solo (Wi-Fi, la tablet pasó a segundo plano, un corte del router),
-     * se reintenta la última dirección cada 3 s durante 2 minutos. Antes la app se quedaba en
-     * «Se perdió la conexión» con el último cuadro congelado y había que tocar «Conectar» a
-     * mano; en un evento eso es perder la cámara (Jorge, 4/11/2026).
+     * se reintenta la última dirección cada 3 s. Antes se dejaba a los 2 minutos; cuando el
+     * switcher está grabando y el respaldo local está activo se reintenta sin ese tope, porque
+     * la cámara debe seguir grabando mientras busca recuperar el enlace (Jorge, 18/12/2026).
      */
     private fun programarReconexion() {
         if (cortePorUsuario || ultimaIp == null) return
-        if (reintentos >= MAX_REINTENTOS) {
+        if (reintentos >= MAX_REINTENTOS && !grabador.activa) {
             L.w(TAG, "se agotaron los $MAX_REINTENTOS reintentos de conexión")
             return
         }
@@ -294,12 +352,17 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
     fun liberar() {
         cortePorUsuario = true
         cancelarReconexion()
+        cancelarVigilanciaRespaldo()
+        // Primero se cierra el respaldo local (su codificador usa la misma fábrica que WebRTC).
+        if (grabador.activa) grabador.detener("app cerrada")
+        grabador.liberar()
         // `cerrarCanal` ya suelta pista, surfaceHelper, fuente, capturer y PeerConnection.
         cerrarCanal()
         detenerTicker()
         renderer = null
         runCatching { factory?.dispose() }
         factory = null
+        fabricaVideo = null
         runCatching { egl?.release() }
         egl = null
         enumerador = null
@@ -363,10 +426,44 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
     /** true si hay una cámara trasera con flash. */
     fun hayLinterna(): Boolean = idCamaraConFlash() != null
 
-    /** Cambia la resolución (360p / 540p / 720p). */
-    fun fijarCalidad(preset: VideoPreset) {
-        aplicarCalidad(preset)
+    /**
+     * Calidades de la cámara (vienen de sus preferencias).
+     * [transMax] es el tope de transmisión (480/720/1080) y [grabacion] la calidad del respaldo
+     * local (1080p o 4K). La captura siempre se hace a la calidad de grabación.
+     */
+    fun configurarCalidades(transMax: VideoPreset, grabacion: VideoPreset) {
+        val capturaCambia = grabacion.width != ajustes.grabacion.width ||
+            grabacion.height != ajustes.grabacion.height
+        ajustes = ajustes.copy(transMax = transMax, grabacion = grabacion)
+        grabador.preset = grabacion
+        aplicarCalidad(pedidoTransmision)
+        if (capturando && capturaCambia) cambiarFormatoCaptura()
+        notificarAjustes()
         enviarEstado()
+    }
+
+    /** Tope de transmisión elegido en la cámara: 480p, 720p o 1080p. */
+    fun fijarTransmision(preset: VideoPreset) {
+        if (preset == ajustes.transMax) return
+        ajustes = ajustes.copy(transMax = preset)
+        aplicarCalidad(pedidoTransmision)
+        notificarAjustes()
+        enviarEstado()
+    }
+
+    /** Calidad de grabación local (1080p o 4K). La captura se mueve a esa resolución. */
+    fun fijarGrabacion(preset: VideoPreset) {
+        if (preset == ajustes.grabacion) return
+        ajustes = ajustes.copy(grabacion = preset)
+        grabador.preset = preset
+        if (capturando) cambiarFormatoCaptura()
+        notificarAjustes()
+        enviarEstado()
+    }
+
+    /** Compatibilidad: fijar la calidad ahora es fijar el tope de transmisión. */
+    fun fijarCalidad(preset: VideoPreset) {
+        fijarTransmision(preset)
     }
 
     /** Activa o quita el espejo de la vista previa. */
@@ -401,6 +498,8 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
             Proto.WELCOME -> {
                 indiceCamara = msg.int(Proto.K_INDEX, indiceCamara).coerceIn(1, 6)
                 reintentos = 0
+                marcaPerdidaRespaldo = 0L
+                hiloPrincipal.removeCallbacks(vigilarRespaldo)
                 cambiarEstado(EstadoEnlace.CONECTADA, "Cámara $indiceCamara")
                 arrancarWebRtc()
             }
@@ -412,9 +511,23 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
             Proto.ICE -> aceptarCandidato(msg)
             Proto.CMD -> manejarComando(msg)
             Proto.PING -> enviar(Msg.builder(Proto.PONG).build())
-            Proto.BYE -> desconectar("La tablet cerró la conexión")
-            Proto.REJECT -> fallar("La tablet rechazó la cámara: ${msg.str(Proto.K_MESSAGE, "sin espacio disponible")}")
-            Proto.ERROR -> fallar(msg.str(Proto.K_MESSAGE, "La tablet reportó un error"))
+            Proto.BYE -> {
+                // Si el respaldo local está grabando, un corte con el switcher NO lo detiene:
+                // se suelta el enlace y se sigue grabando mientras se reintenta conectar.
+                if (grabador.activa) alPerderConexion()
+                else desconectar("La tablet cerró la conexión")
+            }
+
+            Proto.REJECT -> {
+                val txt = "La tablet rechazó la cámara: ${msg.str(Proto.K_MESSAGE, "sin espacio disponible")}"
+                if (grabador.activa) alPerderConexion(txt) else fallar(txt)
+            }
+
+            Proto.ERROR -> {
+                val txt = msg.str(Proto.K_MESSAGE, "La tablet reportó un error")
+                if (grabador.activa) alPerderConexion(txt) else fallar(txt)
+            }
+
             else -> L.w(TAG, "mensaje ignorado: ${msg.type}")
         }
     }
@@ -440,22 +553,28 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
     private fun manejarComando(msg: Msg) {
         when (msg.str(Proto.K_ACTION)) {
             Proto.A_START -> {
-                arrancarCaptura(presetDe(msg) ?: ajustes.preset)
+                aplicarCalidad(presetDe(msg) ?: pedidoTransmision)
                 enviarEstado()
             }
+
+            Proto.A_REC -> aplicarRespaldoLocal(msg.bool(Proto.K_REC, false))
 
             Proto.A_STOP -> detenerCaptura()
 
             Proto.A_QUALITY -> {
+                // Pedido de transmisión del switcher (se limita al tope elegido en la cámara).
                 val preset = presetDe(msg)
                 if (preset == null) L.w(TAG, "comando de calidad sin resolución reconocible")
-                else fijarCalidad(preset)
+                else {
+                    aplicarCalidad(preset)
+                    enviarEstado()
+                }
             }
 
             Proto.A_FPS -> {
-                val base = ajustes.preset
-                val fps = msg.int(Proto.K_FPS, base.fps).coerceIn(1, 60)
-                aplicarCalidad(base.copy(fps = fps))
+                val fps = msg.int(Proto.K_FPS, pedidoTransmision.fps).coerceIn(1, 60)
+                aplicarCalidad(pedidoTransmision.copy(fps = fps))
+                enviarEstado()
             }
 
             Proto.A_FLIP -> alternarCamara()
@@ -555,6 +674,14 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
                 .put(Proto.K_MIRROR, ajustes.espejo)
                 .put(Proto.K_BATTERY, nivelBateria())
                 .put(Proto.K_ROTACION, rotacionCuadro)
+                // Tamaño real que se está transmitiendo (puede ser menor que lo pedido si el
+                // tope de transmisión de la cámara es más bajo).
+                .put(Proto.K_WIDTH, ajustes.preset.width)
+                .put(Proto.K_HEIGHT, ajustes.preset.height)
+                // Respaldo local: el switcher pinta en la tarjeta si la cámara está grabando.
+                .put(Proto.K_REC_ACTIVO, grabador.activa)
+                .put(Proto.K_REC_ARCHIVO, archivoRespaldo)
+                .put(Proto.K_REC_ERROR, errorRespaldo)
                 .build()
         )
     }
@@ -569,66 +696,80 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
         val eglBase = asegurarEgl() ?: return fallar("No se pudo crear el contexto gráfico (EGL)")
         val fabrica = asegurarFabrica(eglBase) ?: return fallar("No se pudo iniciar WebRTC")
 
-        val capt = crearCapturer()
-        if (capt == null) {
-            fallar("Este equipo no tiene una cámara utilizable")
-            return
-        }
-        // Sin esta asignación el campo queda nulo y startCapture() sale sin encender la cámara.
-        capturer = capt
-        // La cámara elegida puede venir con espejo por defecto (frontal).
-        aplicarEspejo()
-        notificarAjustes()
-        val helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
-        if (helper == null) {
-            fallar("No se pudo preparar el hilo de captura")
-            return
-        }
-        val fuente = fabrica.createVideoSource(capt.isScreencast)
-        if (fuente == null) {
-            runCatching { helper.dispose() }
-            fallar("No se pudo crear la fuente de video")
-            return
-        }
-        // Se cuenta cada frame para reportar un fps real a la tablet.
-        capt.initialize(helper, app, ObservadorFrames(fuente.capturerObserver, contadorFrames))
-
-        val pista = fabrica.createVideoTrack(PISTA_VIDEO, fuente)
+        // Si el respaldo local mantuvo la captura viva mientras no había switcher, se reutiliza
+        // la misma pista (y sus visores): el MP4 del celular no se corta al reconectar.
+        var pista = videoTrack
         if (pista == null) {
-            runCatching { fuente.dispose() }
-            runCatching { helper.dispose() }
-            fallar("No se pudo crear la pista de video")
-            return
-        }
-
-        surfaceHelper = helper
-        videoSource = fuente
-        videoTrack = pista
-        renderer?.let { pista.addSink(it) }
-
-        // La rotación no viaja en el stream, así que se reporta por señalización:
-        // el switcher la usa para girar el cuadro y que no se vea acostado.
-        pista.addSink(object : VideoSink {
-            override fun onFrame(frame: VideoFrame) {
-                val rot = ((frame.rotation % 360) + 360) % 360
-                if (rot != rotacionCuadro) {
-                    rotacionCuadro = rot
-                    L.i(TAG, "rotación de cuadro: $rot")
-                    hiloPrincipal.post { enviarEstado() }
-                }
+            val capt = crearCapturer()
+            if (capt == null) {
+                fallar("Este equipo no tiene una cámara utilizable")
+                return
             }
-        })
+            // Sin esta asignación el campo queda nulo y startCapture() sale sin encender la cámara.
+            capturer = capt
+            // La cámara elegida puede venir con espejo por defecto (frontal).
+            aplicarEspejo()
+            notificarAjustes()
+            val helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
+            if (helper == null) {
+                fallar("No se pudo preparar el hilo de captura")
+                return
+            }
+            val fuente = fabrica.createVideoSource(capt.isScreencast)
+            if (fuente == null) {
+                runCatching { helper.dispose() }
+                fallar("No se pudo crear la fuente de video")
+                return
+            }
+            // La captura va a la calidad de grabación; hacia WebRTC (la transmisión) se adapta
+            // al tamaño pedido (480/720/1080) para que el switcher reciba ese tamaño.
+            fuente.adaptOutputFormat(ajustes.preset.width, ajustes.preset.height, ajustes.preset.fps)
+            // Se cuenta cada frame para reportar un fps real a la tablet. El respaldo local
+            // recibe el cuadro de la cámara ANTES de que la fuente lo adapte para transmitir.
+            capt.initialize(
+                helper, app, ObservadorFrames(fuente.capturerObserver, contadorFrames, grabador)
+            )
+
+            val nueva = fabrica.createVideoTrack(PISTA_VIDEO, fuente)
+            if (nueva == null) {
+                runCatching { fuente.dispose() }
+                runCatching { helper.dispose() }
+                fallar("No se pudo crear la pista de video")
+                return
+            }
+
+            surfaceHelper = helper
+            videoSource = fuente
+            videoTrack = nueva
+            renderer?.let { nueva.addSink(it) }
+
+            // La rotación no viaja en el stream, así que se reporta por señalización:
+            // el switcher la usa para girar el cuadro y que no se vea acostado.
+            nueva.addSink(object : VideoSink {
+                override fun onFrame(frame: VideoFrame) {
+                    val rot = ((frame.rotation % 360) + 360) % 360
+                    if (rot != rotacionCuadro) {
+                        rotacionCuadro = rot
+                        L.i(TAG, "rotación de cuadro: $rot")
+                        hiloPrincipal.post { enviarEstado() }
+                    }
+                }
+            })
+
+            // Visor del respaldo local: recibe los mismos cuadros que salen al switcher.
+            // (Se engancha en ObservadorFrames, con el cuadro de la cámara sin reducir.)
+
+            pista = nueva
+        }
 
         val conexion = crearPeerConnection(fabrica, pista)
         if (conexion == null) {
-            runCatching { pista.dispose() }
-            videoTrack = null
             fallar("No se pudo crear la conexión WebRTC")
             return
         }
         pc = conexion
 
-        arrancarCaptura(ajustes.preset)
+        if (!capturando) arrancarCaptura()
         crearOferta(conexion)
         enviarEstado()
         iniciarTicker()
@@ -656,8 +797,12 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
                 )
                 fabricaIniciada = true
             }
+            // La misma fábrica sirve para el envío WebRTC y para el codificador del respaldo
+            // local (GrabadorLocal crea su propia instancia con createEncoder).
+            val fabricaV = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
+            fabricaVideo = fabricaV
             PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
+                .setVideoEncoderFactory(fabricaV)
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
                 .createPeerConnectionFactory()
                 .also { factory = it }
@@ -738,7 +883,13 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
                         L.w(TAG, "video interrumpido, la tablet puede reconectar")
 
                     PeerConnection.IceConnectionState.FAILED ->
-                        fallar("Se perdió el video con la tablet. Vuelve a conectar.")
+                        // Con el respaldo local grabando, el video se pierde pero la cámara
+                        // sigue capturando y grabando mientras se reintenta el enlace.
+                        if (grabador.activa) {
+                            alPerderConexion("Se perdió el video con la tablet · grabando respaldo")
+                        } else {
+                            fallar("Se perdió el video con la tablet. Vuelve a conectar.")
+                        }
 
                     else -> Unit
                 }
@@ -829,21 +980,58 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
     // Captura
     // =====================================================================
 
-    private fun arrancarCaptura(preset: VideoPreset) {
+    /**
+     * Captura a la calidad de **grabación** (1080p o 4K): el respaldo local nunca baja de 1080p.
+     * La transmisión al switcher se adapta aparte (ver [aplicarCalidad]).
+     */
+    private fun arrancarCaptura() {
         val capt = capturer ?: return
+        val grabacion = ajustes.grabacion
+        grabador.preset = grabacion
         if (capturando) {
-            aplicarCalidad(preset)
+            if (formatoCapturaAncho != grabacion.width || formatoCapturaAlto != grabacion.height) {
+                cambiarFormatoCaptura()
+            }
             return
         }
         try {
-            capt.startCapture(preset.width, preset.height, preset.fps)
+            capt.startCapture(grabacion.width, grabacion.height, grabacion.fps)
             capturando = true
-            ajustes = ajustes.copy(preset = preset)
+            formatoCapturaAncho = grabacion.width
+            formatoCapturaAlto = grabacion.height
             notificarAjustes()
-            L.i(TAG, "captura iniciada a ${preset.width}x${preset.height}@${preset.fps}")
+            L.i(TAG, "captura iniciada a ${grabacion.width}x${grabacion.height}@${grabacion.fps} (grabación)")
         } catch (e: Exception) {
             L.e(TAG, "startCapture falló", e)
             fallar("No se pudo encender la cámara: ${e.message ?: "error desconocido"}")
+        }
+    }
+
+    /** Cambia la captura a la calidad de grabación vigente (1080p <-> 4K). */
+    private fun cambiarFormatoCaptura() {
+        val capt = capturer ?: return
+        val grabacion = ajustes.grabacion
+        if (!capturando) {
+            arrancarCaptura()
+            return
+        }
+        try {
+            capt.changeCaptureFormat(grabacion.width, grabacion.height, grabacion.fps)
+            formatoCapturaAncho = grabacion.width
+            formatoCapturaAlto = grabacion.height
+            L.i(TAG, "captura cambiada a ${grabacion.width}x${grabacion.height} (grabación)")
+        } catch (e: Exception) {
+            // Si el equipo no soporta el cambio en caliente, se reinicia la captura.
+            L.w(TAG, "changeCaptureFormat falló: ${e.message}")
+            try {
+                capt.stopCapture()
+            } catch (corte: Exception) {
+                L.w(TAG, "stopCapture en el reinicio falló: ${corte.message}")
+            }
+            capturando = false
+            formatoCapturaAncho = 0
+            formatoCapturaAlto = 0
+            arrancarCaptura()
         }
     }
 
@@ -857,6 +1045,8 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
             L.w(TAG, "stopCapture falló: ${e.message}")
         }
         capturando = false
+        formatoCapturaAncho = 0
+        formatoCapturaAlto = 0
         L.i(TAG, "captura detenida")
     }
 
@@ -881,35 +1071,35 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
                     codificacion.maxFramerate = preset.fps
                 }
                 emisor.parameters = params
-                L.i(TAG, "envío de video: ${preset.kbps} kbps @ ${preset.fps} fps")
+                L.i(
+                    TAG,
+                    "envío de video: ${preset.label} (${preset.width}x${preset.height}) " +
+                        "${preset.kbps} kbps @ ${preset.fps} fps"
+                )
             }
         }.onFailure { L.w(TAG, "no se pudo fijar el bitrate: ${it.message}") }
     }
 
+    /** La transmisión no puede pasar del tope elegido en la cámara (480/720/1080). */
+    private fun efectivoTransmision(pedido: VideoPreset): VideoPreset {
+        val tope = ajustes.transMax
+        return if (pedido.width <= tope.width) pedido else tope
+    }
+
+    /**
+     * Aplica lo pedido para la **transmisión**: se limita al tope de la cámara, se fija el
+     * bitrate/fps y la fuente de WebRTC adapta los cuadros a ese tamaño. La captura sigue en la
+     * calidad de **grabación** (1080p o 4K), así que el respaldo local no se reduce.
+     */
     private fun aplicarCalidad(preset: VideoPreset) {
-        val anterior = ajustes.preset
-        ajustes = ajustes.copy(preset = preset)
-        aplicarBitrateEnvio(preset)
-        if (capturando && preset != anterior) {
-            val capt = capturer
-            if (capt == null) {
-                capturando = false
-            } else {
-                try {
-                    capt.changeCaptureFormat(preset.width, preset.height, preset.fps)
-                } catch (e: Exception) {
-                    // Si el equipo no soporta el cambio en caliente, se reinicia la captura.
-                    L.w(TAG, "changeCaptureFormat falló: ${e.message}")
-                    try {
-                        capt.stopCapture()
-                    } catch (corte: Exception) {
-                        L.w(TAG, "stopCapture en el reinicio falló: ${corte.message}")
-                    }
-                    capturando = false
-                    arrancarCaptura(preset)
-                }
-            }
-        }
+        pedidoTransmision = preset
+        val efectivo = efectivoTransmision(preset)
+        ajustes = ajustes.copy(preset = efectivo)
+        aplicarBitrateEnvio(efectivo)
+        runCatching {
+            videoSource?.adaptOutputFormat(efectivo.width, efectivo.height, efectivo.fps)
+        }.onFailure { L.w(TAG, "adaptOutputFormat falló: ${it.message}") }
+        L.i(TAG, "transmisión pedida ${preset.label} → efectiva ${efectivo.label}")
         notificarAjustes()
     }
 
@@ -964,39 +1154,135 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
 
     private fun fallar(mensaje: String) {
         L.w(TAG, "error: $mensaje")
+        cancelarVigilanciaRespaldo()
+        if (grabador.activa) grabador.detener("error: $mensaje")
         cerrarCanal()
         cambiarEstado(EstadoEnlace.ERROR, mensaje)
     }
 
-    private fun alPerderConexion() {
-        cerrarCanal()
-        cambiarEstado(EstadoEnlace.ERROR, "Se perdió la conexión con la tablet")
-        programarReconexion()
+    /**
+     * Se perdió el enlace con el switcher. Si el respaldo local está grabando, la captura NO se
+     * apaga: solo se suelta el enlace y se sigue grabando (y reintentando) hasta que el switcher
+     * detenga la grabación o pasen 10 minutos sin recuperarlo.
+     */
+    private fun alPerderConexion(mensaje: String = "Se perdió la conexión con la tablet") {
+        if (grabador.activa) {
+            cerrarCanal(mantenerCaptura = true)
+            cambiarEstado(EstadoEnlace.ERROR, "Sin switcher · grabando respaldo")
+            programarReconexion()
+            armarVigilanciaRespaldo()
+        } else {
+            cerrarCanal()
+            cambiarEstado(EstadoEnlace.ERROR, mensaje)
+            programarReconexion()
+        }
     }
 
-    /** Suelta canal, cámara y PeerConnection pero conserva EglBase y la fábrica. */
-    private fun cerrarCanal() {
+    /** El switcher pidió grabar (o soltar) el respaldo local. */
+    private fun aplicarRespaldoLocal(grabar: Boolean) {
+        if (grabar) {
+            errorRespaldo = ""
+            // El respaldo se codifica a la calidad de GRABACIÓN (1080p/4K), no a la de envío.
+            grabador.preset = ajustes.grabacion
+            grabador.iniciar()
+        } else {
+            grabador.detener("el switcher detuvo la grabación")
+        }
+        L.i(
+            TAG,
+            if (grabar) "respaldo local: ACTIVADO por el switcher"
+            else "respaldo local: detenido por el switcher"
+        )
+        escucha.onRespaldo(grabador.activa, null, "")
+        enviarEstado()
+    }
+
+    /** Avisos de [GrabadorLocal] (llegan en el hilo principal). */
+    private fun avisoRespaldo(archivo: String?, error: String?) {
+        errorRespaldo = error.orEmpty()
+        if (error != null) L.w(TAG, "respaldo local: $error")
+        if (archivo != null) {
+            archivoRespaldo = archivo
+            L.i(TAG, "respaldo local: $archivo")
+        }
+        escucha.onRespaldo(grabador.activa, archivo, error.orEmpty())
+        enviarEstado()
+    }
+
+    /** Arranca el reloj de 10 minutos: si no vuelve el switcher, el respaldo se detiene. */
+    private fun armarVigilanciaRespaldo() {
+        if (!grabador.activa) return
+        if (marcaPerdidaRespaldo == 0L) marcaPerdidaRespaldo = SystemClock.elapsedRealtime()
+        hiloPrincipal.removeCallbacks(vigilarRespaldo)
+        hiloPrincipal.postDelayed(vigilarRespaldo, 1000)
+    }
+
+    private fun cancelarVigilanciaRespaldo() {
+        hiloPrincipal.removeCallbacks(vigilarRespaldo)
+        marcaPerdidaRespaldo = 0L
+    }
+
+    private val vigilarRespaldo = object : Runnable {
+        override fun run() {
+            if (!grabador.activa) {
+                marcaPerdidaRespaldo = 0L
+                return
+            }
+            // Solo cuenta como "recuperado" el switcher que ya dio la bienvenida (CONECTADA).
+            // Un TCP que abre y se cae sin handshake NO reinicia el reloj de los 10 minutos:
+            // si no, los reintentos cada 3 s lo mantendrían vivo para siempre.
+            if (estado == EstadoEnlace.CONECTADA) {
+                marcaPerdidaRespaldo = 0L
+                return
+            }
+            if (marcaPerdidaRespaldo == 0L) marcaPerdidaRespaldo = SystemClock.elapsedRealtime()
+            val sinSwitcher = SystemClock.elapsedRealtime() - marcaPerdidaRespaldo
+            if (sinSwitcher >= SIN_SWITCHER_MAX_MS) {
+                L.w(TAG, "respaldo local: 10 min sin switcher; se detiene")
+                marcaPerdidaRespaldo = 0L
+                grabador.detener("10 min sin switcher")
+                // Ya no hay razón para tener la cámara encendida: se suelta todo y se sigue
+                // intentando recuperar el switcher (con reintentos normales).
+                cerrarCanal()
+                cambiarEstado(EstadoEnlace.ERROR, "Respaldo detenido: 10 min sin switcher")
+                reintentos = 0
+                programarReconexion()
+                return
+            }
+            hiloPrincipal.postDelayed(this, 1000)
+        }
+    }
+
+    /** Suelta el enlace. Con [mantenerCaptura] la cámara, su pista y el respaldo siguen vivos. */
+    private fun cerrarCanal(mantenerCaptura: Boolean = false) {
         detenerTicker()
-        detenerCaptura()
-        // Sin esto la vista previa se queda con el último cuadro y parece «congelada»
-        // aunque ya no hay enlace: se limpia para que el aviso «Sin señal» sea verdad.
-        runCatching { renderer?.clearImage() }
-        apagarLinterna()
+
+        if (!mantenerCaptura) {
+            detenerCaptura()
+            // Sin esto la vista previa se queda con el último cuadro y parece «congelada»
+            // aunque ya no hay enlace: se limpia para que el aviso «Sin señal» sea verdad.
+            runCatching { renderer?.clearImage() }
+            apagarLinterna()
+        }
 
         val canal = socket
         socket = null
         runCatching { canal?.close() }
         hiloLectura = null
 
-        runCatching { videoTrack?.let { pista -> renderer?.let { pista.removeSink(it) } } }
-        runCatching { videoTrack?.dispose() }
-        videoTrack = null
-        runCatching { surfaceHelper?.dispose() }
-        surfaceHelper = null
-        runCatching { videoSource?.dispose() }
-        videoSource = null
-        runCatching { capturer?.dispose() }
-        capturer = null
+        if (!mantenerCaptura) {
+            runCatching { videoTrack?.let { pista -> renderer?.let { pista.removeSink(it) } } }
+            runCatching { videoTrack?.dispose() }
+            videoTrack = null
+            runCatching { surfaceHelper?.dispose() }
+            surfaceHelper = null
+            runCatching { videoSource?.dispose() }
+            videoSource = null
+            runCatching { capturer?.dispose() }
+            capturer = null
+            contadorFrames.set(0)
+        }
+
         runCatching {
             pc?.close()
             pc?.dispose()
@@ -1005,7 +1291,6 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
 
         candidatosPendientes.clear()
         descripcionRemotaLista = false
-        contadorFrames.set(0)
         notificarAjustes()
     }
 
@@ -1057,10 +1342,15 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
         hiloPrincipal.removeCallbacks(tareaTicker)
     }
 
-    /** Cuenta frames para reportar fps real sin tocar el flujo de la captura. */
+    /**
+     * Cuenta frames para reportar fps real y entrega el cuadro de la cámara al respaldo local
+     * **antes** de que la fuente lo adapte para la transmisión (así el MP4 conserva 1080p/4K
+     * aunque el switcher reciba 480p).
+     */
     private class ObservadorFrames(
         private val base: CapturerObserver,
-        private val contador: AtomicInteger
+        private val contador: AtomicInteger,
+        private val respaldo: GrabadorLocal
     ) : CapturerObserver {
 
         override fun onCapturerStarted(exito: Boolean) = base.onCapturerStarted(exito)
@@ -1069,6 +1359,7 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
 
         override fun onFrameCaptured(frame: VideoFrame) {
             contador.incrementAndGet()
+            respaldo.onFrame(frame)
             base.onFrameCaptured(frame)
         }
     }
@@ -1080,9 +1371,12 @@ class CamEngine(contexto: Context, private val escucha: Escucha) {
         const val TIMEOUT_CONEXION_MS = 6000
         const val INTERVALO_STATS_MS = 2000L
 
-        /** Reintento de enlace: cada 3 s, hasta 40 veces (2 minutos). */
+        /** Reintento de enlace: cada 3 s, hasta 40 veces (2 minutos) sin respaldo grabando. */
         const val RETARDO_RECONEXION_MS = 3000L
         const val MAX_REINTENTOS = 40
+
+        /** Con el respaldo local grabando, se sigue reintentando 10 min antes de soltar la cámara. */
+        const val SIN_SWITCHER_MAX_MS = 10 * 60 * 1000L
 
         /** `PeerConnectionFactory.initialize` solo debe correr una vez por proceso. */
         @Volatile

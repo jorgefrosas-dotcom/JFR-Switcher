@@ -26,6 +26,17 @@ object VideoPresets {
 
     val all = listOf(BAJA, MEDIA, ALTA, FULL)
 
+    // ---- Grabación de respaldo en la propia cámara (nunca menos de 1080p) ----
+    // Bitrate pensado para editar, no para transmitir. 1080p ~15 Mbps y 4K ~40 Mbps.
+    val GRAB_1080 = VideoPreset("1080p", 1920, 1080, 30, 15_000)
+    val GRAB_4K = VideoPreset("4K", 3840, 2160, 30, 40_000)
+
+    /** Calidades de **transmisión** que ofrece la app de cámara (480 / 720 / 1080). */
+    val transmisiones = listOf(MEDIA, ALTA, FULL)
+
+    /** Calidades de **grabación local de respaldo** (1080 / 4K). */
+    val grabaciones = listOf(GRAB_1080, GRAB_4K)
+
     fun byLabel(label: String): VideoPreset = all.firstOrNull { it.label == label } ?: MEDIA
 
     /** La tablet decodifica 6 flujos: por defecto calidad media para no ahogarla. */

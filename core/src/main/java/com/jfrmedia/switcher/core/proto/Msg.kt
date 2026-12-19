@@ -53,6 +53,14 @@ object Proto {
     const val K_MESSAGE = "message"
     const val K_ORIENTATION = "orientation"
     const val K_BLOQUEO = "bloqueo"    // true = la cámara no puede girar (sesión en curso)
+    /** Respaldo local: la cámara debe grabar (o soltar) su propio MP4 mientras el switcher graba. */
+    const val K_REC = "rec"
+    /** Estado que reporta la cámara: ahora sí está grabando respaldo local. */
+    const val K_REC_ACTIVO = "recActivo"
+    /** Nombre del archivo de respaldo (el que está abierto o el que se acaba de cerrar). */
+    const val K_REC_ARCHIVO = "recArchivo"
+    /** Por qué el respaldo no está grabando (almacenamiento, error del codificador…). */
+    const val K_REC_ERROR = "recError"
     const val K_FUENTE = "fuente"     // camara | pantalla: qué manda este celular
     const val K_AUDIO_PORT = "audioPort" // puerto donde la tablet recibe el audio del juego
     const val K_AUDIO = "audio"       // true = el celular manda el sonido del juego
@@ -79,6 +87,11 @@ object Proto {
 
     /** Congela la rotación del celular mientras el switcher graba o transmite. */
     const val A_BLOQUEO = "bloqueo"
+    /**
+     * Respaldo local de la cámara: `rec` true = grabar su propio MP4; false = detenerlo.
+     * Solo se manda cuando el **switcher** empieza o termina de grabar (no al transmitir solo).
+     */
+    const val A_REC = "rec"
     const val A_PROGRAM = "program"
     /** Encender o apagar el envío del sonido del juego (`audio`: true/false). */
     const val A_AUDIO = "audio"

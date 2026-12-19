@@ -25,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.webrtc.RendererCommon
 import com.jfrmedia.switcher.cam.databinding.ActivityCameraBinding
+import com.jfrmedia.switcher.core.media.VideoPreset
 import com.jfrmedia.switcher.core.media.VideoPresets
 import com.jfrmedia.switcher.core.net.QrLink
 import com.jfrmedia.switcher.core.proto.Proto
@@ -64,6 +65,12 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
 
     /** true cuando hay enlace con el switcher: él decide la orientación. */
     private var conectada = false
+
+    /** true mientras esta cámara graba su MP4 de respaldo (lo ordena la grabación del switcher). */
+    private var respaldoActivo = false
+
+    /** Último estado real del video (para no pisar el aviso del respaldo). */
+    private var enVivoAhora = false
 
     /** Si el usuario pulsó Conectar sin permiso, se reintenta al concederlo. */
     private var conectarAlConceder = false
@@ -155,6 +162,9 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
 
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         motor = CamEngine(this, this)
+        // Calidades guardadas: transmisión (480/720/1080) y grabación de respaldo (1080/4K).
+        // De fábrica las dos quedan en 1080p.
+        motor.configurarCalidades(presetTransmisionGuardado(), presetGrabacionGuardado())
         motor.adjuntarPreview(binding.preview)
         pantalla = PantallaEngine(this, escuchaPantalla)
         pantalla.alCancelarProyeccion = {
@@ -428,19 +438,118 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         )
     }
 
+    private fun presetTransmisionGuardado(): VideoPreset {
+        val etiqueta = prefs.getString(CLAVE_TRANSMISION, "1080p") ?: "1080p"
+        return VideoPresets.transmisiones.firstOrNull { it.label == etiqueta } ?: VideoPresets.FULL
+    }
+
+    private fun presetGrabacionGuardado(): VideoPreset {
+        val etiqueta = prefs.getString(CLAVE_GRABACION, "1080p") ?: "1080p"
+        return VideoPresets.grabaciones.firstOrNull { it.label == etiqueta }
+            ?: VideoPresets.GRAB_1080
+    }
+
+    /** true si la cámara trasera de este equipo puede abrir ese tamaño (para el 4K). */
+    private fun soportaTamano(preset: VideoPreset): Boolean {
+        if (preset.width <= 1280) return true
+        return runCatching {
+            val gestor = getSystemService(android.hardware.camera2.CameraManager::class.java)
+                ?: return false
+            val ids = gestor.cameraIdList
+            val id = ids.firstOrNull { id ->
+                gestor.getCameraCharacteristics(id).get(
+                    android.hardware.camera2.CameraCharacteristics.LENS_FACING
+                ) == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            } ?: ids.firstOrNull() ?: return false
+            val mapa = gestor.getCameraCharacteristics(id).get(
+                android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
+            ) ?: return false
+            mapa.getOutputSizes(android.graphics.SurfaceTexture::class.java).any {
+                it.width >= preset.width && it.height >= preset.height
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Configura dos cosas por separado:
+     *  - **Transmisión** (lo que va al switcher): 480p / 720p / 1080p. Es el máximo; si el
+     *    switcher pide menos, se manda menos.
+     *  - **Grabación de respaldo** (lo que se guarda en el celular): 1080p o 4K. Nunca menos
+     *    de 1080p. Se guarda en Películas/JFR Camera.
+     */
     private fun abrirDialogoCalidad() {
-        val presets = VideoPresets.all
-        val etiquetas = presets
-            .map { "${it.label}   ${it.width}x${it.height} · ${it.fps} fps" }
-            .toTypedArray()
-        val activo = presets.indexOfFirst { it.label == motor.ajustes.preset.label }
+        val dens = resources.displayMetrics.density
+        fun dp(v: Int) = (v * dens).toInt()
+        val raiz = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        fun titulo(t: String) = TextView(this).apply {
+            text = t
+            setTextSize(12f)
+            setTextColor(0xFF9AA4B2.toInt())
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        val ajustes = motor.ajustes
+        // --- Transmisión ---
+        raiz.addView(titulo("TRANSMISIÓN AL SWITCHER"))
+        val grupoTx = android.widget.RadioGroup(this)
+        val opcionesTx = ArrayList<Pair<VideoPreset, android.widget.RadioButton>>()
+        VideoPresets.transmisiones.forEach { p ->
+            val r = android.widget.RadioButton(this).apply {
+                id = android.view.View.generateViewId()
+                text = "${p.label}   ${p.width}×${p.height} · ${p.fps} fps"
+                textSize = 14f
+                isChecked = p.label == ajustes.transMax.label
+            }
+            opcionesTx.add(p to r)
+            grupoTx.addView(r)
+        }
+        raiz.addView(grupoTx)
+        // --- Grabación ---
+        raiz.addView(titulo("GRABACIÓN DE RESPALDO (EN ESTE CELULAR)"))
+        val grupoRec = android.widget.RadioGroup(this)
+        val opcionesRec = ArrayList<Pair<VideoPreset, android.widget.RadioButton>>()
+        VideoPresets.grabaciones.forEach { p ->
+            val soporta = soportaTamano(p)
+            val r = android.widget.RadioButton(this).apply {
+                id = android.view.View.generateViewId()
+                text = if (soporta) {
+                    "${p.label}   ${p.width}×${p.height} · ${p.fps} fps · ${p.kbps / 1000} Mbps"
+                } else {
+                    "${p.label}   (no disponible en este equipo)"
+                }
+                textSize = 14f
+                isEnabled = soporta
+                isChecked = soporta && p.label == ajustes.grabacion.label
+            }
+            if (soporta) opcionesRec.add(p to r)
+            grupoRec.addView(r)
+        }
+        raiz.addView(grupoRec)
+        raiz.addView(TextView(this).apply {
+            text = "Se guarda en Películas/JFR Camera. Se graba mientras el switcher graba, " +
+                "y sigue si se pierde el enlace (hasta 10 min sin recuperarlo)."
+            setTextSize(11.5f)
+            setTextColor(0xFF9AA4B2.toInt())
+            setPadding(0, dp(8), 0, 0)
+        })
         AlertDialog.Builder(this)
             .setTitle(R.string.calidad_titulo)
-            .setSingleChoiceItems(etiquetas, activo) { dialogo, cual ->
-                dialogo.dismiss()
-                motor.fijarCalidad(presets[cual])
-            }
+            .setView(android.widget.ScrollView(this).apply { addView(raiz) })
             .setNegativeButton(R.string.cancelar, null)
+            .setPositiveButton("Aplicar") { _, _ ->
+                val txElegida = opcionesTx.firstOrNull { it.second.isChecked }?.first
+                val recElegida = opcionesRec.firstOrNull { it.second.isChecked }?.first
+                if (txElegida != null && txElegida.label != motor.ajustes.transMax.label) {
+                    motor.fijarTransmision(txElegida)
+                    prefs.edit().putString(CLAVE_TRANSMISION, txElegida.label).apply()
+                }
+                if (recElegida != null && recElegida.label != motor.ajustes.grabacion.label) {
+                    motor.fijarGrabacion(recElegida)
+                    prefs.edit().putString(CLAVE_GRABACION, recElegida.label).apply()
+                }
+            }
             .show()
     }
 
@@ -512,6 +621,30 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     /** El switcher avisa si esta cámara está en el visor. */
     override fun onAlAire(enAire: Boolean) {
         runOnUiThread { pintarAlAire(enAire) }
+    }
+
+    /**
+     * Respaldo local: el switcher empezó (o terminó) a grabar. La cámara guarda su propio MP4 en
+     * la galería («Películas/JFR Camera») y lo sigue grabando si se pierde el enlace.
+     */
+    override fun onRespaldo(activo: Boolean, archivo: String?, detalle: String) {
+        runOnUiThread {
+            val antes = respaldoActivo
+            respaldoActivo = activo
+            binding.chipRespaldo?.visibility = if (activo) View.VISIBLE else View.GONE
+            if (activo && !antes) {
+                Toast.makeText(this, "Respaldo local: grabando en el celular", Toast.LENGTH_SHORT).show()
+            }
+            if (!activo) {
+                when {
+                    detalle.isNotEmpty() -> Toast.makeText(this, "Respaldo: $detalle", Toast.LENGTH_LONG).show()
+                    archivo != null -> Toast.makeText(this, "Respaldo guardado: $archivo", Toast.LENGTH_LONG).show()
+                }
+            }
+            binding.overlayInstrucciones.visibility =
+                if (conectada || activo) View.GONE else View.VISIBLE
+            mostrarVivo(enVivoAhora)
+        }
     }
 
     private fun pintarAlAire(enAire: Boolean) {
@@ -624,8 +757,10 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         binding.btnLinterna.isEnabled =
             conectado && fuente != Fuente.PANTALLA && motor.hayLinterna()
 
-        // Sin enlace no hay video: se muestran las instrucciones.
-        binding.overlayInstrucciones.visibility = if (conectado) View.GONE else View.VISIBLE
+        // Sin enlace no hay video: se muestran las instrucciones, salvo que el respaldo local
+        // siga grabando (ahí la vista previa es la prueba de que la cámara no se apagó).
+        binding.overlayInstrucciones.visibility =
+            if (conectado || respaldoActivo) View.GONE else View.VISIBLE
         if (!conectado) mostrarVivo(false)
 
         // Cada vez que se conecta (cada sesión) se mira si hay versión nueva.
@@ -643,6 +778,15 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     }
 
     private fun mostrarVivo(enVivo: Boolean) {
+        enVivoAhora = enVivo
+        if (respaldoActivo) {
+            val colorRespaldo = ContextCompat.getColor(this, R.color.accent)
+            binding.puntoVivo.backgroundTintList = ColorStateList.valueOf(colorRespaldo)
+            binding.txtVivo.text = getString(R.string.respaldo_grabando)
+            binding.txtVivo.setTextColor(colorRespaldo)
+            binding.overlayInstrucciones.visibility = View.GONE
+            return
+        }
         val color = ContextCompat.getColor(
             this,
             if (enVivo) R.color.live_green else R.color.estado_gris
@@ -656,7 +800,11 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     }
 
     private fun mostrarAjustes(ajustes: AjustesCamara) {
-        binding.btnCalidad.text = getString(R.string.calidad_con_preset, ajustes.preset.label)
+        binding.btnCalidad.text = getString(
+            R.string.calidad_con_preset_completa,
+            ajustes.preset.label,
+            ajustes.grabacion.label
+        )
 
         val colorIcono = ContextCompat.getColor(
             this,
@@ -676,6 +824,8 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         const val PREFS = "jfr_cam"
         const val CLAVE_IP = "ultima_ip"
         const val CLAVE_FUENTE = "fuente"
+        const val CLAVE_TRANSMISION = "calidad_transmision"
+        const val CLAVE_GRABACION = "calidad_grabacion"
         const val FUENTE_CAMARA = "camara"
         const val FUENTE_PANTALLA = "pantalla"
         const val FUENTE_PANTALLA_CAMARA = "pantalla_camara"

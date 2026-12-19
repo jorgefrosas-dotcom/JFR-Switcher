@@ -48,6 +48,16 @@ class CameraSession(
     var muted: Boolean = false
     var facing: String = "back"
 
+    /** La cámara reporta que está grabando su propio MP4 de respaldo (orden del switcher). */
+    @Volatile
+    var grabandoLocal: Boolean = false
+
+    /** Último nombre de archivo de respaldo que reportó la cámara. */
+    var archivoRespaldo: String = ""
+
+    /** Motivo si la cámara no pudo grabar su respaldo. */
+    var errorRespaldo: String = ""
+
     /**
      * true = este celular manda la **pantalla del juego** (Modo Gaming), no su cámara.
      * Lo dice en el saludo (`fuente = pantalla`); el video es el mismo, solo cambia lo que
@@ -60,6 +70,10 @@ class CameraSession(
     /** Rotación real que reporta el celular para sus cuadros (0/90/180/270). */
     @Volatile
     var rotacion: Int = 0
+
+    /** Tamaño real que la cámara reporta estar transmitiendo (puede ser menor que lo pedido). */
+    var anchoEnvio: Int = 0
+    var altoEnvio: Int = 0
     var preset: VideoPreset = VideoPresets.default
     var fps: Int = 0
     var kbps: Int = 0
@@ -134,6 +148,9 @@ class CameraSession(
                 .put(Proto.K_KBPS, preset.kbps)
                 .build()
         )
+        // Si ya hay una grabación en curso, que esta cámara grabe también su respaldo local.
+        // Si no, el false le hace soltar cualquier respaldo viejo que le haya quedado abierto.
+        enviarGrabacionLocal()
 
         while (true) {
             val text = socket.read() ?: break
@@ -150,6 +167,12 @@ class CameraSession(
                         rotacion = rot
                         hub.onRotacion?.invoke(this, rot)
                     }
+                    // Respaldo local: si la cámara está grabando su MP4 y si falló.
+                    grabandoLocal = msg.bool(Proto.K_REC_ACTIVO, grabandoLocal)
+                    archivoRespaldo = msg.str(Proto.K_REC_ARCHIVO, archivoRespaldo)
+                    errorRespaldo = msg.str(Proto.K_REC_ERROR, errorRespaldo)
+                    anchoEnvio = msg.int(Proto.K_WIDTH, anchoEnvio)
+                    altoEnvio = msg.int(Proto.K_HEIGHT, altoEnvio)
                     changed()
                 }
 
@@ -290,6 +313,20 @@ class CameraSession(
             Msg.builder(Proto.CMD)
                 .put(Proto.K_ACTION, Proto.A_BLOQUEO)
                 .put(Proto.K_BLOQUEO, hub.rotacionBloqueada)
+                .build()
+        )
+    }
+
+    /**
+     * Respaldo local: avisa a la cámara si debe grabar (o soltar) su propio MP4.
+     * Se manda al conectarse y cada vez que el switcher empieza o detiene la grabación.
+     */
+    fun enviarGrabacionLocal() {
+        if (!bienvenidaEnviada) return
+        sendCmd(
+            Msg.builder(Proto.CMD)
+                .put(Proto.K_ACTION, Proto.A_REC)
+                .put(Proto.K_REC, hub.grabandoLocal)
                 .build()
         )
     }

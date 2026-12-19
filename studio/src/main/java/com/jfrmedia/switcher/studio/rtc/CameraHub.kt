@@ -31,6 +31,13 @@ class CameraHub {
     @Volatile
     var rotacionBloqueada: Boolean = false
 
+    /**
+     * El switcher está grabando el programa (`recorder` o el emisor): las cámaras deben grabar
+     * además su **respaldo local**. Se apaga al detener la grabación (no al transmitir solo).
+     */
+    @Volatile
+    var grabandoLocal: Boolean = false
+
     /** Se dispara cuando una cámara se va. */
     @Volatile var onTrackGone: ((CameraSession) -> Unit)? = null
 

@@ -277,7 +277,9 @@ class SourceTileView @JvmOverloads constructor(
         video.visibility = View.VISIBLE
         txtHint.visibility = View.GONE
         txtName.text = session.name
-        estado("En vivo · ${session.preset.width}×${session.preset.height}", true)
+        val w = if (session.anchoEnvio > 0) session.anchoEnvio else session.preset.width
+        val h = if (session.altoEnvio > 0) session.altoEnvio else session.preset.height
+        estado("En vivo · $w×$h", true)
         actualizarBateria(session.battery)
         refreshBorder()
     }
@@ -323,7 +325,7 @@ class SourceTileView @JvmOverloads constructor(
         }
     }
 
-    fun refreshInfo(session: CameraSession?) {
+    fun refreshInfo(session: CameraSession?, respaldoPedido: Boolean = false) {
         if (session == null) {
             estado("Sin conectar", false)
             txtBateria.visibility = View.GONE
@@ -343,7 +345,14 @@ class SourceTileView @JvmOverloads constructor(
             com.jfrmedia.switcher.studio.rtc.CamState.ERROR -> session.lastError.ifEmpty { "Error" }
             com.jfrmedia.switcher.studio.rtc.CamState.CLOSED -> "Desconectada"
         }
-        estado(texto, conectadaAhora)
+        // Respaldo local: el switcher está grabando y se ve si cada cámara confirmó el suyo.
+        val respaldo = when {
+            !conectadaAhora -> ""
+            session.grabandoLocal -> " · REC local"
+            respaldoPedido -> " · sin respaldo"
+            else -> ""
+        }
+        estado(texto + respaldo, conectadaAhora)
     }
 
     /**
