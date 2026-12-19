@@ -75,6 +75,9 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
     /** Si el usuario pulsó Conectar sin permiso, se reintenta al concederlo. */
     private var conectarAlConceder = false
 
+    /** Permiso del micrófono (el audio del respaldo local). */
+    private var permisoMicrofono = false
+
     /** Momento (ms) de la última consulta de versión, para no preguntar a GitHub en cada conexión. */
     private var ultimaConsultaVersion = 0L
 
@@ -82,6 +85,8 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { concedido ->
             permisoCamara = concedido
             if (concedido) {
+                // El respaldo local graba el audio del celular: se pide enseguida.
+                pedirMicrofonoSiFalta()
                 if (conectarAlConceder) {
                     conectarAlConceder = false
                     conectar()
@@ -90,6 +95,15 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
                 conectarAlConceder = false
                 mostrarEstado(EstadoEnlace.ERROR, getString(R.string.sin_permiso_camara))
                 Toast.makeText(this, R.string.permiso_camara_explicacion, Toast.LENGTH_LONG).show()
+            }
+        }
+
+    /** Permiso del micrófono: solo hace falta para el audio del respaldo local. */
+    private val solicitudMicrofono =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { concedido ->
+            permisoMicrofono = concedido
+            if (!concedido) {
+                Toast.makeText(this, R.string.permiso_microfono_explicacion, Toast.LENGTH_LONG).show()
             }
         }
 
@@ -329,6 +343,7 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
             solicitudCamara.launch(Manifest.permission.CAMERA)
             return
         }
+        if (fuente == Fuente.CAMARA && !permisoMicrofono) pedirMicrofonoSiFalta()
         if (fuente == Fuente.CAMARA) {
             motor.conectar(ip, puerto)
             return
@@ -568,6 +583,19 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (!permisoCamara) solicitudCamara.launch(Manifest.permission.CAMERA)
+        else pedirMicrofonoSiFalta()
+    }
+
+    /**
+     * Pide el micrófono si falta. El respaldo local se graba con el audio del celular; si no hay
+     * permiso, el enlace y el video siguen funcionando, pero el MP4 queda sin sonido.
+     */
+    private fun pedirMicrofonoSiFalta() {
+        permisoMicrofono = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!permisoMicrofono) solicitudMicrofono.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     // =====================================================================
@@ -633,7 +661,11 @@ class CameraActivity : AppCompatActivity(), CamEngine.Escucha {
             respaldoActivo = activo
             binding.chipRespaldo?.visibility = if (activo) View.VISIBLE else View.GONE
             if (activo && !antes) {
-                Toast.makeText(this, "Respaldo local: grabando en el celular", Toast.LENGTH_SHORT).show()
+                if (permisoMicrofono) {
+                    Toast.makeText(this, "Respaldo local: grabando en el celular", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, R.string.respaldo_sin_microfono, Toast.LENGTH_LONG).show()
+                }
             }
             if (!activo) {
                 when {

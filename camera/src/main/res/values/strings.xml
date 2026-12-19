@@ -43,7 +43,9 @@
 
     <!-- Instrucciones y permisos -->
     <string name="instrucciones">1. En la tablet abre JFR Switcher Multicam.\n2. Toca QR y apunta al código (o escribe la IP).\n3. Toca Conectar.</string>
-    <string name="nota_audio">Esta app manda video; el micrófono lo graba la tablet. Si compartes la pantalla, el sonido del juego también viaja y se mezcla en la tablet.</string>
+    <string name="nota_audio">Esta app manda video al switcher; el micrófono general lo graba la tablet. El respaldo local del celular sí graba el audio de su micrófono. Si compartes la pantalla, el sonido del juego también viaja y se mezcla en la tablet.</string>
     <string name="sin_permiso_camara">Sin permiso de cámara</string>
     <string name="permiso_camara_explicacion">JFR Camera necesita la cámara para transmitir video. Actívala en los ajustes del sistema.</string>
+    <string name="permiso_microfono_explicacion">El respaldo local se graba con el micrófono del celular. Si no lo permites, el video se guarda sin audio.</string>
+    <string name="respaldo_sin_microfono">Respaldo sin audio: falta permiso de micrófono</string>
 </resources>
